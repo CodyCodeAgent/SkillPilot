@@ -2,10 +2,126 @@
   "name": "pre-review-monitor",
   "display_name": "预审监控简报",
   "description": "Agent 按 Skill 调用包内脚本，只读原监控快照并生成有来源的简报。",
-  "allowed_tools": ["read_skill", "list_skills", "read_file", "exec_command"],
+  "allowed_tools": [
+    "read_skill",
+    "list_skills",
+    "read_file",
+    "exec_command"
+  ],
   "input_schema": {
-    "database_path": {"type": "string", "label": "监控快照路径", "default": "~/pre-review-monitor/data/monitor.sqlite", "required": true, "description": "这是此 Skill 的业务参数；由 Agent 调用辅助脚本读取。"},
-    "window_hours": {"type": "integer", "label": "统计最近多少小时", "default": 24, "min": 1, "max": 168},
-    "stale_after_minutes": {"type": "integer", "label": "采集时间超过多少分钟算过期", "default": 15, "min": 1, "max": 1440}
+    "database_path": {
+      "type": "string",
+      "label": "监控快照路径",
+      "default": "~/pre-review-monitor/data/monitor.sqlite",
+      "required": true,
+      "description": "这是此 Skill 的业务参数；由 Agent 调用辅助脚本读取。"
+    },
+    "window_hours": {
+      "type": "integer",
+      "label": "统计最近多少小时",
+      "default": 24,
+      "min": 1,
+      "max": 168
+    },
+    "stale_after_minutes": {
+      "type": "integer",
+      "label": "采集时间超过多少分钟算过期",
+      "default": 15,
+      "min": 1,
+      "max": 1440
+    }
+  },
+  "presentation": {
+    "theme": "auto",
+    "columns": 2,
+    "attention_paths": [
+      "data.totals.overdue",
+      "data.totals.technical_failed",
+      "data.degraded"
+    ],
+    "metrics": [
+      {
+        "path": "data.totals.submitted_rounds",
+        "label": "窗口内送审轮次",
+        "unit": "轮",
+        "scope": "最近统计窗口；不是去重项目数"
+      },
+      {
+        "path": "data.totals.result_ready",
+        "label": "已有有效业务结论",
+        "unit": "轮",
+        "scope": "最近统计窗口；包含红灯结论"
+      },
+      {
+        "path": "data.totals.overdue",
+        "label": "已达到超时阈值",
+        "unit": "轮",
+        "scope": "当前快照",
+        "tone": "warning"
+      },
+      {
+        "path": "data.totals.technical_failed",
+        "label": "技术失败",
+        "unit": "轮",
+        "scope": "最近统计窗口",
+        "tone": "danger"
+      },
+      {
+        "path": "data.totals.in_flight",
+        "label": "当前未完成",
+        "unit": "轮",
+        "scope": "当前快照",
+        "tone": "neutral"
+      },
+      {
+        "path": "data.totals.open_incidents",
+        "label": "未关闭事件",
+        "unit": "条",
+        "scope": "当前快照；并非本窗口新增",
+        "tone": "warning"
+      }
+    ],
+    "blocks": [
+      {
+        "id": "snapshot",
+        "kind": "facts",
+        "title": "数据时点与口径",
+        "path": "data",
+        "columns": [
+          {
+            "key": "source_time",
+            "label": "数据截至"
+          },
+          {
+            "key": "read_time",
+            "label": "读取时间"
+          },
+          {
+            "key": "window_hours",
+            "label": "统计窗口（小时）"
+          },
+          {
+            "key": "snapshot_age_seconds",
+            "label": "快照年龄（秒）"
+          },
+          {
+            "key": "fresh",
+            "label": "快照仍在有效期"
+          },
+          {
+            "key": "degraded",
+            "label": "采集是否降级"
+          }
+        ]
+      },
+      {
+        "id": "report",
+        "kind": "text",
+        "title": "查看报告摘要",
+        "path": "body",
+        "collapsed": true,
+        "scope": "完整报告与工具证据保存在运行详情"
+      }
+    ]
   }
 }

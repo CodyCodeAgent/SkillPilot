@@ -86,6 +86,7 @@ def output_schema():
             "title": {"type": "string"},
             "body": {"type": "string"},
             "data_json": {"type": "string"},
+            "presentation_json": {"type": "string"},
             "state_json": {"type": "string"},
             "events": {
                 "type": "array",
@@ -102,6 +103,6 @@ def output_schema():
             },
             "warnings": {"type": "array", "items": {"type": "string"}},
         },
-        "required": ["title", "body", "data_json", "state_json", "events", "warnings"],
+        "required": ["title", "body", "data_json", "presentation_json", "state_json", "events", "warnings"],
         "additionalProperties": False,
     }

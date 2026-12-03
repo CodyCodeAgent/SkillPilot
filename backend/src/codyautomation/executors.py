@@ -8,6 +8,7 @@ import signal
 import sys
 from pathlib import Path
 
+from .card_models import decode_suggestion
 from .domain import Problem, SkillResult
 from .store import Store, dump
 
@@ -207,6 +208,8 @@ class ProcessExecutor:
                     raise Problem(value["error"]["code"], value["error"]["message"])
                 execution = value["execution"]
                 value = value["skill_result"]
+                if "presentation" in value:
+                    value["presentation"] = decode_suggestion(value["presentation"])
                 result = SkillResult.model_validate(value)
             except (ValueError, KeyError, TypeError):
                 raise Problem("INVALID_SKILL_RESULT", "Skill 未返回符合协议的 JSON 结果") from None

@@ -8,6 +8,7 @@ import json
 import sys
 from pathlib import Path
 
+from .card_models import decode_suggestion
 from .codex_cli import output_schema, resolve_binary
 from .domain import Problem, SkillResult
 from .engines import environment, normalize
@@ -32,6 +33,7 @@ def parse_result(raw):
         data=json.loads(raw["data_json"]),
         state=json.loads(raw["state_json"]),
         warnings=raw["warnings"],
+        presentation=decode_suggestion(raw.get("presentation_json"), encoded=True),
         events=[
             {"id": event["id"], "type": event["type"], "payload": json.loads(event["payload_json"])}
             for event in raw["events"]
@@ -54,6 +56,7 @@ async def execute(envelope):
     context_file.write_text(json.dumps(context, ensure_ascii=False))
     context_file.chmod(0o600)
     prompt = {
+        "presentation_hint": envelope["manifest"].get("presentation"),
         "task": context["task_prompt"],
         "context_file": str(context_file),
         "skill_file": str(Path(envelope["skill_path"]) / "SKILL.md"),

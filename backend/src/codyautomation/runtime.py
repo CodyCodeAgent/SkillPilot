@@ -8,6 +8,7 @@ import time
 from pathlib import Path
 
 from .automations import Automations
+from .cards import Cards
 from .catalog import Catalog
 from .config import InstanceLock, Settings
 from .delivery import Delivery
@@ -46,6 +47,7 @@ class Runtime:
         self.executor = ProcessExecutor(self.store, settings.data_dir / "work")
         self.loops = []
         self.started = False
+        self.cards = Cards(self.store, self.catalog, self.vault)
         self._codex_probe = None
         self._codex_checked_at = 0
 

@@ -9,6 +9,7 @@ import signal
 import sys
 from pathlib import Path
 
+from .card_models import decode_suggestion
 from .codex_cli import output_schema, resolve_binary
 from .domain import Problem, SkillResult
 from .engines import ENGINES, normalize
@@ -68,6 +69,8 @@ async def execute(envelope):
             "最终按输出 schema 返回中文报告。data_json 为 JSON 对象的字符串；state_json 为业务状态 JSON 或字符串 null；事件 payload_json 也是 JSON 对象字符串。没有业务事件返回空数组。",
             "结果通知由平台执行，不要自行向群发送结果通知。preview 不提交业务状态、不发平台通知，工具依然按选择的沙箱权限执行。",
         ],
+        "presentation_hint": envelope["manifest"].get("presentation"),
+        "presentation_contract": "presentation_json 可为 null 或展示建议 JSON：theme、columns、metrics[{path,label,unit,scope,tone}]、blocks[{id,kind,title,path,label_key,value_key,scope}]。kind 为 text/facts/table/bar/line/funnel。只引用 data 中真实字段，不能编造指标；有同口径历史/阶段数组才建议趋势/漏斗。使用 Skill 的 presentation_hint 优先，口径不明则不猜测。",
         "skill_file": str(Path(envelope["skill_path"]) / "SKILL.md"),
         "skill_directory": envelope["skill_path"],
         "python_executable": sys.executable,
@@ -205,6 +208,7 @@ async def execute(envelope):
                     for event in raw["events"]
                 ],
                 warnings=raw["warnings"],
+                presentation=decode_suggestion(raw.get("presentation_json"), encoded=True),
             )
         except (ValueError, KeyError, TypeError):
             raise Problem("INVALID_SKILL_RESULT", "Codex 返回的结果不符合 Skill 输出协议") from None

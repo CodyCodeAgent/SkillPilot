@@ -9,6 +9,8 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from croniter import croniter
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
+from .card_models import CardSpec
+
 
 class Problem(Exception):
     def __init__(self, code: str, message: str, status: int = 422):
@@ -40,6 +42,7 @@ class SkillManifest(Model):
     executor: Literal["cody"] = "cody"
     input_schema: dict[str, Parameter] = Field(default_factory=dict)
     defaults: dict[str, Any] = Field(default_factory=dict)
+    presentation: CardSpec | None = None
     allowed_tools: list[
         Literal[
             "read_file",
@@ -98,11 +101,15 @@ class Action(Model):
     when: Literal["always", "on_event"] = "always"
     event_types: list[str] = Field(default_factory=list)
     template: str = Field(default="{{title}}\n\n{{body}}", max_length=32768)
+    card_mode: Literal["auto", "design", "text"] = "auto"
+    card_design_ref: Ref | None = None
 
     @model_validator(mode="after")
     def target(self):
         if self.kind != "artifact" and not self.target_id:
             raise ValueError("外部动作需要选择发送目标")
+        if self.card_mode == "design" and not self.card_design_ref:
+            raise ValueError("请选择固定卡片样式")
         variables = re.findall(r"\{\{(.*?)\}\}", self.template)
         if any(v not in {"title", "body", "run_id", "source_time"} for v in variables):
             raise ValueError("模板仅支持 title、body、run_id、source_time")
@@ -158,6 +165,7 @@ class SkillResult(Model):
     events: list[Event] = Field(default_factory=list, max_length=100)
     state: dict[str, Any] | None = None
     warnings: list[str] = Field(default_factory=list, max_length=100)
+    presentation: dict[str, Any] | None = None
 
     @model_validator(mode="after")
     def bounded(self):

@@ -1,6 +1,6 @@
 # SkillPilot 中文设计基线
 
-更新：2026-12-03。状态：首版施工中，按用户纠正后的 Agent / Skill 执行模型实现。
+更新：2026-12-04。状态：首版施工中，按用户纠正后的 Agent / Skill 执行模型实现。
 
 产品定义：配置一个 Skill、一段任务要求、工作区、运行引擎、触发时间和通知目标，由 Agent 按 Skill 自行调用工具完成工作。
 
@@ -12,6 +12,7 @@
 | [模块与详细设计](DETAILED_DESIGN.md) | Skill、任务、Agent 适配、工具权限、数据模型和接口 |
 | [流程与时序](FLOWS_AND_SEQUENCES.md) | 从触发到 Agent 调用工具、结果提交与通知的流程 |
 | [安装交付与验收](DELIVERY_AND_ACCEPTANCE.md) | 安装、配置、测试、部署与验收 |
+| [通用卡片设计](card-designer.md) | Skill/Agent 展示建议、预览编辑、样式修订与原生卡片投递 |
 | [校验与实现状态](DESIGN_CHECKS.md) | 文档和功能证据的边界 |
 
 首版使用 Python 3.12、FastAPI、React/TypeScript 和 SQLite。Codex CLI 复用本机登录，Cody SDK 适配 API 模型，两者提供可选择的 Agent 执行能力，新项目独立拥有调度、任务、运行和通知数据。仓库按已确认的私有设置交付。

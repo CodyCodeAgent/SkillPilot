@@ -17,6 +17,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field
 
 from . import APP_NAME, __version__
+from .card_models import CardSpec
 from .config import Settings
 from .domain import ConnectionInput, Problem, RunRequest, SkillPublish, TaskDefinition, TaskUpdate
 from .runtime import DEFAULT_TOOLS, Runtime
@@ -42,6 +43,26 @@ class Password(Payload):
 class Retry(Payload):
     confirmed_not_received: bool = False
     reason: str = Field(default="", max_length=500)
+
+
+class CardSource(Payload):
+    skill_name: str = Field(min_length=1, max_length=80)
+    source_run_id: str | None = Field(default=None, max_length=100)
+    sample_result: dict | None = None
+
+
+class CardPreview(CardSource):
+    spec: CardSpec
+
+
+class CardSave(CardPreview):
+    name: str = Field(min_length=1, max_length=100)
+    expected_revision: int | None = Field(default=None, ge=1)
+    set_default: bool = False
+
+
+class CardTest(CardPreview):
+    target_id: str = Field(min_length=1, max_length=100)
 
 
 class FeishuCLIConfig(Payload):
@@ -138,7 +159,7 @@ def validate_connection(value: ConnectionInput, creating: bool):
         raise Problem("INVALID_METHOD", "结果 Webhook 仅支持 POST 或 PUT")
 
 
-def create_app(settings: Settings | None = None, workers=True):
+def create_app(settings: Settings | None = None, workers=True, static_dir: Path | None = None):
     settings = settings or Settings.from_env()
     runtime = Runtime(settings)
 
@@ -462,6 +483,78 @@ def create_app(settings: Settings | None = None, workers=True):
         runtime.feishu.pending.pop(session_id, None)
         return {"cancelled": True}
 
+    @app.get(API + "/cards/designs")
+    async def card_designs():
+        return {"items": await runtime.cards.list()}
+
+    @app.get(API + "/cards/designs/{design_id}")
+    async def card_design(design_id: str, revision: int | None = None):
+        return await runtime.cards.get(design_id, revision)
+
+    @app.post(API + "/cards/suggest")
+    async def suggest_card(value: CardSource):
+        return await runtime.cards.suggest(value.skill_name, value.source_run_id, value.sample_result)
+
+    @app.post(API + "/cards/preview")
+    async def preview_card(value: CardPreview):
+        return await runtime.cards.preview(
+            value.skill_name, value.spec, value.source_run_id, value.sample_result
+        )
+
+    @app.post(API + "/cards/designs", status_code=201)
+    async def save_card(value: CardSave):
+        return await runtime.cards.save(value)
+
+    @app.put(API + "/cards/designs/{design_id}")
+    async def edit_card(design_id: str, value: CardSave):
+        return await runtime.cards.save(value, design_id)
+
+    @app.get(API + "/cards/sources")
+    async def card_sources(skill_name: str | None = None):
+        rows = await runtime.store.read(
+            lambda db: db.execute(
+                "SELECT r.id,r.created_at,r.result_json,r.definition_json FROM runs r JOIN automations a ON a.id=r.automation_id WHERE r.status='completed' AND (? IS NULL OR json_extract(r.definition_json,'$.skill_name')=?) ORDER BY r.created_at DESC LIMIT 20",
+                (skill_name, skill_name),
+            ).fetchall()
+        )
+        return {
+            "items": [
+                {
+                    "id": row["id"],
+                    "created_at": row["created_at"],
+                    "title": json.loads(row["result_json"])["title"],
+                    "task_name": json.loads(row["definition_json"])["name"],
+                    "skill_name": json.loads(row["definition_json"])["skill_name"],
+                }
+                for row in rows
+            ]
+        }
+
+    @app.post(API + "/cards/test")
+    async def test_card(value: CardTest):
+        target = await runtime.vault.get(value.target_id, reveal=True)
+        if target["kind"] not in {"feishu_app", "feishu_webhook"}:
+            raise Problem("TEST_NOT_SUPPORTED", "请选择飞书通知目标")
+        preview = await runtime.cards.preview(
+            value.skill_name, value.spec, value.source_run_id, value.sample_result
+        )
+        outcome = await runtime.delivery.send_target(
+            target,
+            {
+                "title": preview["view"]["title"],
+                "body": "卡片设计测试",
+                "run_id": value.source_run_id or "design-test",
+                "feishu_card": preview["feishu_card"],
+            },
+            new_id("card_test"),
+        )
+        await runtime.store.write(
+            lambda db: audit(
+                db, "card.test_sent", value.target_id, {"status": outcome[0], "receipt": outcome[1]}
+            )
+        )
+        return {"status": outcome[0], "receipt": outcome[1], "message": outcome[2]}
+
     @app.get(API + "/connections")
     async def connections():
         return {"items": await runtime.vault.list()}
@@ -567,7 +660,7 @@ def create_app(settings: Settings | None = None, workers=True):
         ]
         return {"items": await asyncio.gather(*(probe(config) for config in configs))}
 
-    static = Path(__file__).parent / "static"
+    static = static_dir or Path(__file__).parent / "static"
     if static.exists():
         if (static / "assets").exists():
             app.mount("/assets", StaticFiles(directory=static / "assets"), name="assets")

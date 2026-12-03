@@ -25,7 +25,13 @@ import {
 } from "lucide-react";
 import ReactMarkdown from "react-markdown";
 import { SystemGuide } from "./SystemGuide";
-import { NotificationChannels, FeishuDestinationPicker, destinationLabel } from "./FeishuChannel";
+import { CardDesigner, CardPreview } from "./CardDesigner";
+import "./cards.css";
+import {
+  NotificationChannels,
+  FeishuDestinationPicker,
+  destinationLabel,
+} from "./FeishuChannel";
 import { EngineDiscovery, EngineFields, engineNames } from "./EngineSetup";
 import "./style.css";
 
@@ -84,10 +90,26 @@ const date = (n?: number, zone = "Asia/Shanghai") =>
     ? new Date(n).toLocaleString("zh-CN", { hour12: false, timeZone: zone })
     : "—";
 const short = (s: string) => s.slice(0, 8);
-const pages = new Set(["tasks", "skills", "runs", "targets", "settings", "system"]);
+const pages = new Set([
+  "tasks",
+  "skills",
+  "runs",
+  "targets",
+  "settings",
+  "system",
+  "cards",
+]);
 function pageFromHash() {
-  const value = window.location.hash.slice(1);
+  const value = window.location.hash.slice(1).split("?")[0];
   return pages.has(value) ? value : "tasks";
+}
+function runFromHash() {
+  const id = new URLSearchParams(window.location.hash.split("?")[1] || "").get(
+    "run",
+  );
+  return pageFromHash() === "runs" && id && /^run_[a-f0-9]{32}$/.test(id)
+    ? id
+    : null;
 }
 const blankTask = (executor = "cody"): Obj => ({
   name: "",
@@ -230,6 +252,7 @@ function App() {
   const [tasks, setTasks] = useState<Obj[]>([]);
   const [connections, setConnections] = useState<Obj[]>([]);
   const [runs, setRuns] = useState<Obj[]>([]);
+  const [cardDesigns, setCardDesigns] = useState<Obj[]>([]);
   const [deliveries, setDeliveries] = useState<Obj[]>([]);
   const [settings, setSettings] = useState<Obj>({});
   const [error, setError] = useState("");
@@ -237,43 +260,62 @@ function App() {
   const [taskEditor, setTaskEditor] = useState<Obj | null>(null);
   const [skillEditor, setSkillEditor] = useState<Obj | null>(null);
   const [connectionEditor, setConnectionEditor] = useState<Obj | null>(null);
-  const [selectedRun, setSelectedRun] = useState<string | null>(null);
+  const [selectedRun, setSelectedRun] = useState<string | null>(() =>
+    runFromHash(),
+  );
   const [confirmRun, setConfirmRun] = useState<Obj | null>(null);
   const [retry, setRetry] = useState<Obj | null>(null);
   const [busy, setBusy] = useState(false);
   const [filter, setFilter] = useState("");
   function newDraft() {
     const engine = connections.find((c) => c.kind === "engine");
-    const draft = blankTask(engine?.config.backend || (settings.codex?.installed ? "codex" : "cody"));
-    return { ...draft, engine_ref: engine ? { id: engine.id, revision: engine.revision } : null };
+    const draft = blankTask(
+      engine?.config.backend || (settings.codex?.installed ? "codex" : "cody"),
+    );
+    return {
+      ...draft,
+      engine_ref: engine ? { id: engine.id, revision: engine.revision } : null,
+    };
   }
   function targetCreated(value: Obj) {
-    setConnections((existing) => [...existing.filter((c) => c.id !== value.id), value]);
+    setConnections((existing) => [
+      ...existing.filter((c) => c.id !== value.id),
+      value,
+    ]);
   }
   useEffect(() => {
     navigation.current
       ?.querySelector<HTMLElement>('[aria-current="page"]')
-      ?.scrollIntoView({ block: "nearest", inline: "nearest", behavior: "auto" });
+      ?.scrollIntoView({
+        block: "nearest",
+        inline: "nearest",
+        behavior: "auto",
+      });
   }, [page, auth]);
   function navigate(value: string) {
-    setPage(value);
+    setPage(value.split("?")[0]);
     setError("");
     window.location.hash = value;
     window.scrollTo({ top: 0, behavior: "auto" });
   }
   useEffect(() => {
-    const update = () => setPage(pageFromHash());
+    const update = () => {
+      setPage(pageFromHash());
+      const run = runFromHash();
+      if (run) setSelectedRun(run);
+    };
     window.addEventListener("hashchange", update);
     return () => window.removeEventListener("hashchange", update);
   }, []);
   async function load() {
-    const [s, t, c, r, d, meta] = await Promise.all([
+    const [s, t, c, r, d, meta, cards] = await Promise.all([
       api("/skills"),
       api("/automations"),
       api("/connections"),
       api("/runs"),
       api("/deliveries"),
       api("/settings"),
+      api("/cards/designs"),
     ]);
     setSkills(s.items);
     setTasks(t.items);
@@ -281,6 +323,7 @@ function App() {
     setRuns(r.items);
     setDeliveries(d.items);
     setSettings(meta);
+    setCardDesigns(cards.items);
   }
   useEffect(() => {
     api("/auth/session")
@@ -377,6 +420,10 @@ function App() {
     runs: ["运行记录", "查看每次 Agent 执行的结果、工具记录和投递状态。"],
     settings: ["工作区与运行引擎", "选择工作目录、Agent 引擎和可用工具。"],
     targets: ["通知渠道", "确认登录身份、发送机器人和目标群，再接入任务。"],
+    cards: [
+      "卡片设计",
+      "按 Skill 与真实结果设计通知卡片，预览、调整并保存样式。",
+    ],
     system: ["系统说明", "了解核心配置、运行原理和当前支持范围。"],
   };
   return (
@@ -388,7 +435,9 @@ function App() {
           </span>
           <div>
             SkillPilot<span>Agent 技能自动化</span>
-            <small className="mobile-platform-account">工作台账号：{username || "—"}</small>
+            <small className="mobile-platform-account">
+              工作台账号：{username || "—"}
+            </small>
           </div>
         </div>
         <select
@@ -398,16 +447,23 @@ function App() {
           onChange={(e) => navigate(e.target.value)}
         >
           {Object.entries(headings).map(([id, value]) => (
-            <option key={id} value={id}>{id === "settings" ? "工作区与引擎" : value[0]}</option>
+            <option key={id} value={id}>
+              {id === "settings" ? "工作区与引擎" : value[0]}
+            </option>
           ))}
         </select>
         <span className="nav-caption">工作台</span>
-        <nav ref={navigation} className="desktop-navigation" aria-label="工作台导航">
+        <nav
+          ref={navigation}
+          className="desktop-navigation"
+          aria-label="工作台导航"
+        >
           {[
             ["tasks", Activity, "自动化任务"],
             ["skills", BookOpen, "Skill 库"],
             ["runs", FileText, "运行记录"],
             ["targets", Bell, "通知渠道"],
+            ["cards", Code2, "卡片设计"],
             ["settings", Settings, "工作区与引擎"],
             ["system", BookOpen, "系统说明"],
           ].map(([id, Icon, title]: any) => (
@@ -429,7 +485,12 @@ function App() {
           />
           {settings.runtime?.ready ? "服务运行中" : "正在检查服务"}
           <small>v{settings.version || "0.1.0"}</small>
-          <div className="platform-account"><ShieldCheck size={15} /><span>工作台账号：<strong>{username || "—"}</strong></span></div>
+          <div className="platform-account">
+            <ShieldCheck size={15} />
+            <span>
+              工作台账号：<strong>{username || "—"}</strong>
+            </span>
+          </div>
           <button
             className="text-button"
             onClick={() =>
@@ -495,6 +556,14 @@ function App() {
           </div>
         )}
         {page === "system" && <SystemGuide onNavigate={navigate} />}
+        {page === "cards" && (
+          <CardDesigner
+            request={api}
+            skills={skills}
+            targets={connections}
+            onSaved={() => load().catch((e) => setError(e.message))}
+          />
+        )}
         {page === "tasks" && (
           <>
             {!connections.some((c) => ["model", "engine"].includes(c.kind)) &&
@@ -504,12 +573,11 @@ function App() {
                   <div>
                     <strong>先选择运行引擎，或连接模型 API</strong>
                     <p>
-                      Codex、Gemini、Trae 可以复用各自 CLI 登录，也可填写 API Key；先配置引擎与工作区，再选择 Skill。
+                      Codex、Gemini、Trae 可以复用各自 CLI 登录，也可填写 API
+                      Key；先配置引擎与工作区，再选择 Skill。
                     </p>
                   </div>
-                  <Button
-                    onClick={() => navigate("settings")}
-                  >
+                  <Button onClick={() => navigate("settings")}>
                     开始配置
                     <ArrowRight size={16} />
                   </Button>
@@ -579,7 +647,17 @@ function App() {
                                 .display_name || t.definition.skill_name}{" "}
                               · {short(t.definition.skill_version)}
                             </small>
-                            <small className="task-destination">{destinationLabel(connections.find((c) => c.id === t.definition.actions.find((a: Obj) => a.target_id)?.target_id))}</small>
+                            <small className="task-destination">
+                              {destinationLabel(
+                                connections.find(
+                                  (c) =>
+                                    c.id ===
+                                    t.definition.actions.find(
+                                      (a: Obj) => a.target_id,
+                                    )?.target_id,
+                                ),
+                              )}
+                            </small>
                           </td>
                           <td data-label="触发计划">
                             {scheduleLabel(t.definition.trigger)}
@@ -780,7 +858,8 @@ function App() {
               <div>
                 <h2>已保存的引擎</h2>
                 <p>
-                  保存 Codex、Gemini、Trae 或自定义 Agent 的路径与配置，任务按需选用。
+                  保存 Codex、Gemini、Trae 或自定义 Agent
+                  的路径与配置，任务按需选用。
                 </p>
               </div>
               <Button onClick={() => setConnectionEditor({ kind: "engine" })}>
@@ -810,7 +889,8 @@ function App() {
               <div>
                 <h2>模型 API</h2>
                 <p>
-                  填写兼容服务的 API Key、模型名和地址；使用 CLI 已有登录的任务不需要配置这一项。
+                  填写兼容服务的 API Key、模型名和地址；使用 CLI
+                  已有登录的任务不需要配置这一项。
                 </p>
               </div>
               <Button onClick={() => setConnectionEditor({ kind: "model" })}>
@@ -960,6 +1040,7 @@ function App() {
           value={taskEditor}
           skills={skills}
           connections={connections}
+          cardDesigns={cardDesigns}
           codex={settings.codex}
           onTargetCreated={targetCreated}
           saving={busy}
@@ -1072,9 +1153,8 @@ function App() {
             通知目标：
             {confirmRun.definition.actions
               .filter((a: Obj) => a.target_id)
-              .map(
-                (a: Obj) =>
-                  destinationLabel(connections.find((c) => c.id === a.target_id)),
+              .map((a: Obj) =>
+                destinationLabel(connections.find((c) => c.id === a.target_id)),
               )
               .join("、") || "仅保存报告"}
           </div>
@@ -1203,6 +1283,7 @@ function TaskEditor({
   skills,
   connections,
   codex,
+  cardDesigns = [],
   saving,
   onSave,
   onClose,
@@ -1220,6 +1301,15 @@ function TaskEditor({
   const [template, setTemplate] = useState(
     v.actions.find((a: Obj) => a.target_id)?.template ||
       "{{title}}\n\n{{body}}",
+  );
+  const [cardMode, setCardMode] = useState(
+    v.actions.find((a: Obj) => a.target_id)?.card_mode || "auto",
+  );
+  const [cardId, setCardId] = useState(
+    v.actions.find((a: Obj) => a.target_id)?.card_design_ref?.id || "",
+  );
+  const [cardRevision, setCardRevision] = useState<number | undefined>(
+    v.actions.find((a: Obj) => a.target_id)?.card_design_ref?.revision,
   );
   const skill = skills.find((s: Obj) => s.name === v.skill_name);
   const set = (k: string, x: any) => setV({ ...v, [k]: x });
@@ -1253,6 +1343,14 @@ function TaskEditor({
               kind: c.kind,
               target_id: c.id,
               target_revision: c.revision,
+              card_mode: cardMode,
+              card_design_ref:
+                cardMode === "design"
+                  ? {
+                      id: cardId,
+                      revision: cardRevision,
+                    }
+                  : null,
               when,
               template,
             },
@@ -1434,7 +1532,9 @@ function TaskEditor({
                 );
                 setV({
                   ...v,
-                  executor: engine ? engine.config.backend || "codex" : e.target.value,
+                  executor: engine
+                    ? engine.config.backend || "codex"
+                    : e.target.value,
                   engine_ref: engine
                     ? { id: engine.id, revision: engine.revision }
                     : null,
@@ -1458,9 +1558,12 @@ function TaskEditor({
           {v.executor !== "cody" && (
             <>
               <div className="callout">
-                使用 {engineNames[v.executor] || "Agent"} 的登录与工具配置；在后台机器完成登录后，通过预览验证。
-                {v.executor === "gemini" && "只读使用 Plan 模式，可写使用 auto_edit；需要审批的工具不会自动放行，不等同于 Codex 文件沙箱。"}
-                {v.executor === "custom" && "自定义程序需实现系统说明中的 JSON 协议，并自行落实任务权限。"}
+                使用 {engineNames[v.executor] || "Agent"}{" "}
+                的登录与工具配置；在后台机器完成登录后，通过预览验证。
+                {v.executor === "gemini" &&
+                  "只读使用 Plan 模式，可写使用 auto_edit；需要审批的工具不会自动放行，不等同于 Codex 文件沙箱。"}
+                {v.executor === "custom" &&
+                  "自定义程序需实现系统说明中的 JSON 协议，并自行落实任务权限。"}
               </div>
               <Field
                 label="Agent 执行权限"
@@ -1656,11 +1759,115 @@ function TaskEditor({
                 ))}
             </select>
           </Field>
-          <div className={"task-notification-summary " + (target ? "configured" : "unconfigured")}>
-            <Bell size={19} /><div><strong>{destinationLabel(connections.find((c: Obj) => c.id === target))}</strong><p>{target ? "正式运行满足通知条件后发送到此目标。预览不会发送平台通知。" : "当前任务不会通知到飞书。请在下方选择机器人与目标群，或从已有目标中选择。"}</p></div>
+          {target &&
+            ["feishu_app", "feishu_webhook"].includes(
+              connections.find((c: Obj) => c.id === target)?.kind,
+            ) && (
+              <div className="task-card-style">
+                <Field label="飞书卡片样式">
+                  <select
+                    value={cardMode}
+                    onChange={(e) => setCardMode(e.target.value)}
+                  >
+                    <option value="auto">
+                      自动 · 使用 Skill 默认样式或按结果生成
+                    </option>
+                    <option value="design">选择已保存的样式</option>
+                    <option value="text">简版文本 · 兼容原正文模板</option>
+                  </select>
+                </Field>
+                {cardMode === "design" && (
+                  <Field label="选择卡片样式">
+                    <select
+                      value={cardId ? `${cardId}@${cardRevision}` : ""}
+                      required
+                      onChange={(e) => {
+                        const [id, revision] = e.target.value.split("@");
+                        setCardId(id);
+                        setCardRevision(
+                          revision ? Number(revision) : undefined,
+                        );
+                      }}
+                    >
+                      <option value="">请选择</option>
+                      {cardId &&
+                        cardRevision &&
+                        cardDesigns.some(
+                          (d: Obj) =>
+                            d.id === cardId &&
+                            d.skill_name === v.skill_name &&
+                            d.revision !== cardRevision,
+                        ) && (
+                          <option value={`${cardId}@${cardRevision}`}>
+                            保留当前固定样式 · 修订 {cardRevision}
+                          </option>
+                        )}
+                      {cardDesigns
+                        .filter((d: Obj) => d.skill_name === v.skill_name)
+                        .map((d: Obj) => (
+                          <option key={d.id} value={`${d.id}@${d.revision}`}>
+                            {d.name} · 修订 {d.revision}
+                          </option>
+                        ))}
+                    </select>
+                  </Field>
+                )}
+                <p>卡片绑定本次实际结果，接纳运行时固定样式版本。</p>
+                <button
+                  type="button"
+                  className="text-button"
+                  onClick={() =>
+                    window.open(
+                      "/#cards?skill=" + encodeURIComponent(v.skill_name),
+                      "_blank",
+                    )
+                  }
+                >
+                  预览与设计此 Skill 的卡片
+                  <ArrowRight size={14} />
+                </button>
+              </div>
+            )}
+
+          <div
+            className={
+              "task-notification-summary " +
+              (target ? "configured" : "unconfigured")
+            }
+          >
+            <Bell size={19} />
+            <div>
+              <strong>
+                {destinationLabel(
+                  connections.find((c: Obj) => c.id === target),
+                )}
+              </strong>
+              <p>
+                {target
+                  ? "正式运行满足通知条件后发送到此目标。预览不会发送平台通知。"
+                  : "当前任务不会通知到飞书。请在下方选择机器人与目标群，或从已有目标中选择。"}
+              </p>
+            </div>
           </div>
-          <button type="button" className="notification-picker-toggle" onClick={() => setChooseGroup(!chooseGroup)}>{chooseGroup ? <X size={16} /> : <Plus size={16} />}{chooseGroup ? "收起飞书群选择" : "选择或添加飞书通知群"}</button>
-          {chooseGroup && <FeishuDestinationPicker request={api} showIdentity onCreated={(value) => { onTargetCreated(value); setTarget(value.id); setChooseGroup(false); }} />}
+          <button
+            type="button"
+            className="notification-picker-toggle"
+            onClick={() => setChooseGroup(!chooseGroup)}
+          >
+            {chooseGroup ? <X size={16} /> : <Plus size={16} />}
+            {chooseGroup ? "收起飞书群选择" : "选择或添加飞书通知群"}
+          </button>
+          {chooseGroup && (
+            <FeishuDestinationPicker
+              request={api}
+              showIdentity
+              onCreated={(value) => {
+                onTargetCreated(value);
+                setTarget(value.id);
+                setChooseGroup(false);
+              }}
+            />
+          )}
           {target && (
             <>
               <Field label="什么时候通知">
@@ -1669,17 +1876,22 @@ function TaskEditor({
                   <option value="on_event">Skill 产生新业务事件时</option>
                 </select>
               </Field>
-              <Field
-                label="消息模板"
-                hint="支持 {{title}}、{{body}}、{{run_id}}；取数与业务策略仍在 Skill 中定义。"
-              >
-                <textarea
-                  className="code"
-                  rows={4}
-                  value={template}
-                  onChange={(e) => setTemplate(e.target.value)}
-                />
-              </Field>
+              {(cardMode === "text" ||
+                !["feishu_app", "feishu_webhook"].includes(
+                  connections.find((c: Obj) => c.id === target)?.kind,
+                )) && (
+                <Field
+                  label="消息模板"
+                  hint="支持 {{title}}、{{body}}、{{run_id}}；取数与业务策略仍在 Skill 中定义。"
+                >
+                  <textarea
+                    className="code"
+                    rows={4}
+                    value={template}
+                    onChange={(e) => setTemplate(e.target.value)}
+                  />
+                </Field>
+              )}
             </>
           )}
           <label className="check-row">
@@ -1887,18 +2099,46 @@ function ConnectionList({ values, onEdit, empty, onTest, onCheck }: any) {
           <div>
             <strong>{c.name}</strong>
             <p>
-              {c.kind === "engine" ? engineNames[c.config.backend || "codex"] : kinds[c.kind]}
-              {c.kind === "engine" ? " · " + (c.config.binary || c.config.codex_binary || "默认路径") : ""}
+              {c.kind === "engine"
+                ? engineNames[c.config.backend || "codex"]
+                : kinds[c.kind]}
+              {c.kind === "engine"
+                ? " · " +
+                  (c.config.binary || c.config.codex_binary || "默认路径")
+                : ""}
               {c.config.model ? " · " + c.config.model : ""}
               {c.config.chat_id ? " · " + c.config.chat_id : ""}
             </p>
-            {onCheck && <p className="saved-engine-check" role="status">{checks[c.id]?.message || "此配置尚未检查；上方检测仅针对默认路径。"}</p>}
+            {onCheck && (
+              <p className="saved-engine-check" role="status">
+                {checks[c.id]?.message ||
+                  "此配置尚未检查；上方检测仅针对默认路径。"}
+              </p>
+            )}
             <small>
-              修订 {c.revision} · {c.kind === "engine" ? "登录与工具配置由 Agent 管理" : `凭据已配置 ${c.configured_fields.length} 项`}
+              修订 {c.revision} ·{" "}
+              {c.kind === "engine"
+                ? "登录与工具配置由 Agent 管理"
+                : `凭据已配置 ${c.configured_fields.length} 项`}
             </small>
           </div>
           <div className="row-actions">
-            {onCheck && <button disabled={checking === c.id} onClick={async () => { setChecking(c.id); try { const value = await onCheck(c); if (value) setChecks((old) => ({ ...old, [c.id]: value })); } finally { setChecking(""); } }}>{checking === c.id ? "正在检查…" : "检查引擎"}</button>}
+            {onCheck && (
+              <button
+                disabled={checking === c.id}
+                onClick={async () => {
+                  setChecking(c.id);
+                  try {
+                    const value = await onCheck(c);
+                    if (value) setChecks((old) => ({ ...old, [c.id]: value }));
+                  } finally {
+                    setChecking("");
+                  }
+                }}
+              >
+                {checking === c.id ? "正在检查…" : "检查引擎"}
+              </button>
+            )}
             {onTest && ["feishu_app", "feishu_webhook"].includes(c.kind) && (
               <button onClick={() => onTest(c)}>发送测试卡片</button>
             )}
@@ -2018,7 +2258,9 @@ function ConnectionEditor({ value, settings, saving, onClose, onSave }: any) {
             </Field>
           </>
         )}
-        {kind === "engine" && <EngineFields config={c} onChange={setC} request={api} />}
+        {kind === "engine" && (
+          <EngineFields config={c} onChange={setC} request={api} />
+        )}
         {["feishu_webhook", "http"].includes(kind) && (
           <Field
             label={
@@ -2173,26 +2415,86 @@ function ConnectionEditor({ value, settings, saving, onClose, onSave }: any) {
 
 function RunNotificationSummary({ run }: { run: Obj }) {
   const targets = run.notification_targets || [];
-  return <section className="run-notification" aria-label="本次通知">
-    <h3><Bell size={17} />本次通知</h3>
-    {!targets.length ? <p>仅保存报告 · 未配置外部通知</p> : targets.map((target: Obj) => {
-      const deliveries = run.deliveries.filter((d: Obj) => d.target_id === target.id);
-      return <div className="run-notification-target" key={target.id}>
-        <strong>{destinationLabel(target)}</strong>
-        {run.mode === "preview" ? <p>本次为预览，不发送平台通知。</p> : deliveries.length ? deliveries.map((d: Obj) => {
-          let receipt: Obj = {};
-          try { receipt = typeof d.receipt === "string" ? JSON.parse(d.receipt) : d.receipt || {}; } catch {}
-          return <div key={d.id}><div className="notification-receipt-state"><Badge status={d.status} /><span>发送尝试 {d.attempts} 次</span>{d.error && <span>{d.error}</span>}</div>{d.receipt && <details><summary>查看消息回执</summary>{receipt.message_id ? <p>消息 ID：{receipt.message_id}</p> : <pre>{JSON.stringify(receipt, null, 2)}</pre>}</details>}</div>;
-        }) : <p>{run.status === "completed" ? "本次没有符合通知条件的新事件，未发送通知。" : ["queued", "running", "cancelling"].includes(run.status) ? "等待 Agent 结果，满足通知条件后发送。" : "本次未生成可投递结果，未发送平台通知。"}</p>}
-      </div>;
-    })}
-  </section>;
+  return (
+    <section className="run-notification" aria-label="本次通知">
+      <h3>
+        <Bell size={17} />
+        本次通知
+      </h3>
+      {!targets.length ? (
+        <p>仅保存报告 · 未配置外部通知</p>
+      ) : (
+        targets.map((target: Obj) => {
+          const deliveries = run.deliveries.filter(
+            (d: Obj) => d.target_id === target.id,
+          );
+          return (
+            <div className="run-notification-target" key={target.id}>
+              <strong>{destinationLabel(target)}</strong>
+              {run.mode === "preview" ? (
+                <p>本次为预览，不发送平台通知。</p>
+              ) : deliveries.length ? (
+                deliveries.map((d: Obj) => {
+                  let receipt: Obj = {};
+                  try {
+                    receipt =
+                      typeof d.receipt === "string"
+                        ? JSON.parse(d.receipt)
+                        : d.receipt || {};
+                  } catch {}
+                  return (
+                    <div key={d.id}>
+                      <div className="notification-receipt-state">
+                        <Badge status={d.status} />
+                        <span>发送尝试 {d.attempts} 次</span>
+                        {d.error && <span>{d.error}</span>}
+                      </div>
+                      {d.receipt && (
+                        <details>
+                          <summary>查看消息回执</summary>
+                          {receipt.message_id ? (
+                            <p>消息 ID：{receipt.message_id}</p>
+                          ) : (
+                            <pre>{JSON.stringify(receipt, null, 2)}</pre>
+                          )}
+                        </details>
+                      )}
+                    </div>
+                  );
+                })
+              ) : (
+                <p>
+                  {run.status === "completed"
+                    ? "本次没有符合通知条件的新事件，未发送通知。"
+                    : ["queued", "running", "cancelling"].includes(run.status)
+                      ? "等待 Agent 结果，满足通知条件后发送。"
+                      : "本次未生成可投递结果，未发送平台通知。"}
+                </p>
+              )}
+            </div>
+          );
+        })
+      )}
+    </section>
+  );
 }
 
 function RunDetail({ id, onClose, onCancel, onEditTask }: any) {
   const [r, setR] = useState<Obj | null>(null);
   const [events, setEvents] = useState<Obj[]>([]);
   const [error, setError] = useState("");
+  const notificationCards = (r?.definition?.actions || [])
+    .filter((action: Obj) =>
+      ["feishu_app", "feishu_webhook"].includes(action.kind),
+    )
+    .map((action: Obj) => r?.context?.card_previews?.[action.id]);
+  const cardSnapshot =
+    notificationCards.find((value: Obj) => value?.view) ||
+    (!notificationCards.length
+      ? (Object.values(r?.context?.card_previews || {}).find(
+          (value: any) => value.view,
+        ) as Obj)
+      : null);
   const latest = [...events]
     .reverse()
     .find((e) => ["agent.progress", "agent.tool"].includes(e.event_type));
@@ -2255,7 +2557,14 @@ function RunDetail({ id, onClose, onCancel, onEditTask }: any) {
         <>
           <div className="run-context">
             <strong>{r.definition.name}</strong>
-            <p><Terminal size={15} />{engineNames[r.definition.executor] || "模型 API"} · 工作区：<span>{events.find((event) => event.event_type === "agent.started")?.payload.workdir || "等待 Agent 启动后显示实际目录"}</span></p>
+            <p>
+              <Terminal size={15} />
+              {engineNames[r.definition.executor] || "模型 API"} · 工作区：
+              <span>
+                {events.find((event) => event.event_type === "agent.started")
+                  ?.payload.workdir || "等待 Agent 启动后显示实际目录"}
+              </span>
+            </p>
           </div>
           <div className="run-meta">
             <Badge status={r.status} />
@@ -2293,6 +2602,14 @@ function RunDetail({ id, onClose, onCancel, onEditTask }: any) {
             </span>
           </div>
           <RunNotificationSummary run={r} />
+          {cardSnapshot && (
+            <details className="run-card-preview">
+              <summary>查看本次卡片样式</summary>
+              <p>此处保留本次运行使用的样式与数据快照。</p>
+              <CardPreview view={cardSnapshot.view} compact />
+            </details>
+          )}
+
           {r.error && (
             <div className="banner error">
               {r.error.message}

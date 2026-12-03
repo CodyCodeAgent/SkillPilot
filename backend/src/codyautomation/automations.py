@@ -82,6 +82,15 @@ class Automations:
                 if target["kind"] != action["kind"]:
                     raise Problem("CONNECTION_KIND", "动作与发送目标类型不一致")
                 action["target_revision"] = target["revision"]
+            if action.get("card_mode") == "design":
+                from .cards import Cards
+
+                ref = action["card_design_ref"]
+                design = await Cards(self.store, self.catalog, self.vault).get(ref["id"], ref["revision"])
+                if design["skill_name"] != value["skill_name"]:
+                    raise Problem("CARD_SKILL_MISMATCH", "卡片样式不属于当前 Skill，请重新选择")
+                ref["revision"] = design["revision"]
+
         return value
 
     async def save(self, definition: TaskDefinition, task_id: str | None = None, expected: int | None = None):
@@ -203,6 +212,9 @@ class Automations:
                 raise Problem("TASK_DISABLED", "任务未启用", 409)
             if due_ms is not None and row["next_due_ms"] != due_ms:
                 return None
+            from .cards import freeze_card_specs
+
+            freeze_card_specs(db, value)
             following = next_due(value["trigger"], stamp, row["anchor_ms"])
             if row["active_run_id"]:
                 if origin == "schedule":
@@ -342,6 +354,36 @@ class Automations:
         result = SkillResult.model_validate_json(cleaned)
         value = json.loads(run["definition_json"])
 
+        from .cards import auto_spec, render
+
+        skill = await self.catalog.get(value["skill_name"], value["skill_version"])
+        automatic, source, _ = auto_spec(result.model_dump(), skill["manifest"])
+        default_spec = value.get("_default_card_spec") or automatic.model_dump()
+        previews = {}
+        for action in value["actions"]:
+            if (
+                action["kind"] not in {"artifact", "feishu_app", "feishu_webhook"}
+                or action.get("card_mode") == "text"
+            ):
+                continue
+            spec = action.get("_card_spec") or default_spec
+            try:
+                previews[action["id"]] = {
+                    **render(
+                        spec,
+                        result.model_dump(),
+                        run_id=run["id"],
+                        task_name=value["name"],
+                        status="completed",
+                    ),
+                    "source": "saved"
+                    if action.get("_card_spec") or value.get("_default_card_spec")
+                    else source,
+                }
+            except Problem as error:
+                previews[action["id"]] = {"error": {"code": error.code, "message": error.message}}
+        context["card_previews"] = previews
+
         def complete(db):
             current = db.execute(
                 "SELECT status,execution_token FROM runs WHERE id=?", (run["id"],)
@@ -414,6 +456,12 @@ class Automations:
                     "warnings": result.warnings,
                     "run_id": run["id"],
                 }
+                if action["id"] in previews:
+                    card_preview = previews[action["id"]]
+                    if card_preview.get("error"):
+                        payload["card_error"] = card_preview["error"]
+                    else:
+                        payload["feishu_card"] = card_preview["feishu_card"]
                 key = hashlib.sha256((run["id"] + ":" + action["id"]).encode()).hexdigest()
                 db.execute(
                     "INSERT INTO outbox(id,run_id,action_id,target_id,target_revision,payload,idempotency_key,status,next_due_ms,created_at) "

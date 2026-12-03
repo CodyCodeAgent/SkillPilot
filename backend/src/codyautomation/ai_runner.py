@@ -80,6 +80,7 @@ async def execute(envelope):
         "events": [],
         "state": None,
         "warnings": [],
+        "presentation": manifest.get("presentation"),
     }
     builder.system_prompt(
         "你是由自动化任务唤醒的 Agent。先加载指定 Skill，按照 Skill 自行选择工具、读取资料或取数、分析并完成任务。"

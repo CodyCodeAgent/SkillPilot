@@ -15,6 +15,10 @@ from .store import Store, audit, dump, now_ms
 
 
 def card(payload):
+    if payload.get("card_error"):
+        raise Problem("CARD_RENDER_FAILED", payload["card_error"]["message"])
+    if payload.get("feishu_card"):
+        return payload["feishu_card"]
     body = payload["body"]
     if payload.get("warnings"):
         body = "**数据提示**\n" + "\n".join(payload["warnings"]) + "\n\n" + body

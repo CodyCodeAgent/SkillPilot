@@ -54,6 +54,7 @@ Cody SDK 工具许可由运行环境授予，Skill 只能进一步收窄。SDK i
 
 Agent 最终返回统一结果：
 schema_version=1、title、body、data、events、state、warnings。
+可选 presentation 描述卡片组件与字段绑定；展示建议校验失败时回退基础布局，不影响业务报告。
 业务输出格式可以在 Skill 中定义，再归入正文或结构化 data；title/body 用于统一报告和通知。
 
 事件包含稳定 id、type 与 payload。state 缺省/null 保留旧状态，空对象表示清空。Agent 负责根据实际证据判断状态；取数失败不能由平台补造零值。源时间与新鲜度的业务解释由 Skill 处理，平台保留实际工具轨迹供核对。
@@ -95,6 +96,10 @@ preview 同样运行 Agent，保存本次结果，但不提交业务 state、消
 通知支持保存 Markdown 报告、飞书群机器人、飞书应用机器人和结果 HTTP Webhook。when=always 每次成功执行；when=on_event 只消费新事件。去重键由任务、状态代次、动作、目标与事件 ID 组成。
 
 Outbox 固定目标修订、渲染内容和幂等标识。投递失败只处理原 Delivery，不重跑 Agent。有效回执记 sent；超时或中断导致结果不确定时记 unknown。unknown 重试需要操作者核实未接收并说明，保留原幂等标识。
+
+### 通用卡片与样式版本
+
+卡片设计页读取已有运行或样例结果，根据 Agent/Skill 展示建议生成 CardSpec，可预览、调整和保存。正式运行接纳时固定默认或指定样式，完成时编译飞书 JSON 2.0 原生组件并写入 Run 上下文与 Outbox；已生成的通知不受后续样式修改影响。新增 card_designs、card_design_versions、card_defaults 三表。详细组件、API 与协议见 [通用卡片设计](card-designer.md)。
 
 ### 飞书身份与目的地
 

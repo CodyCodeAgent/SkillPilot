@@ -74,6 +74,16 @@ CREATE TABLE IF NOT EXISTS event_consumptions(
  automation_id TEXT NOT NULL,state_epoch INTEGER NOT NULL,action_id TEXT NOT NULL,target_id TEXT NOT NULL,
  event_id TEXT NOT NULL,delivery_id TEXT NOT NULL REFERENCES outbox(id),
  PRIMARY KEY(automation_id,state_epoch,action_id,target_id,event_id));
+CREATE TABLE IF NOT EXISTS card_designs(
+ id TEXT PRIMARY KEY,skill_name TEXT NOT NULL REFERENCES skills(name),name TEXT NOT NULL,
+ revision INTEGER NOT NULL,updated_at INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS card_design_versions(
+ design_id TEXT NOT NULL REFERENCES card_designs(id),revision INTEGER NOT NULL,
+ spec TEXT NOT NULL,sample TEXT NOT NULL,source_run_id TEXT,created_at INTEGER NOT NULL,
+ PRIMARY KEY(design_id,revision));
+CREATE TABLE IF NOT EXISTS card_defaults(
+ skill_name TEXT PRIMARY KEY REFERENCES skills(name),design_id TEXT NOT NULL,revision INTEGER NOT NULL,
+ FOREIGN KEY(design_id,revision) REFERENCES card_design_versions(design_id,revision));
 CREATE TABLE IF NOT EXISTS audit_events(
  id INTEGER PRIMARY KEY AUTOINCREMENT,operation TEXT NOT NULL,object_id TEXT NOT NULL,payload TEXT NOT NULL,
  created_at INTEGER NOT NULL);
