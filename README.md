@@ -1,0 +1,108 @@
+# CodyAutomation
+
+独立的 Agent / Skill 自动化工作台。配置 Skill、任务要求、运行时间和通知目标，由 Agent 按 Skill 自行调用工具、取数和完成工作。
+
+```mermaid
+flowchart LR
+    T[定时 / 手动 / Webhook] --> R[创建持久化运行]
+    R --> A[Agent 加载 SKILL.md]
+    A --> U[Agent 自行调用 CLI / 脚本 / 文件 / MCP]
+    U --> A
+    A --> O[结果与报告]
+    O --> N[通知 Outbox 与投递回执]
+```
+
+平台负责调度、运行记录、版本、业务状态和结果投递；取数方式、判断规则及业务动作写在 Skill 里。没有数据源中心、预取数据层或业务步骤编辑器。项目独立安装运行，通过 Cody 的公开 SDK 使用 Agent 能力，不需要启动原 Cody 服务。
+
+当前为首版开发版本。实际验证与待验收项目见 [VALIDATION.md](VALIDATION.md)，中文业务、技术、运行和部署架构见 [docs](docs/README.md)。
+
+## 安装并启动
+
+首版验证环境为 Linux x86_64、Python 3.12。建议安装到当前开发机，沿用该账号已有的 CLI 与业务登录；服务默认只监听本机。
+
+发行包已包含前端，不需要 Node。解压发行包后运行：
+
+```sh
+bash install.sh
+~/.local/share/codyautomation-app/venv/bin/codyautomation serve
+```
+
+打开 <http://127.0.0.1:8770>。账号为 `admin`，初始密码在 `~/.local/share/codyautomation/initial-password`，首次登录必须修改。安装器只在项目专用虚拟环境安装依赖；安装需要能访问 Python 包源，发行包不是完整离线包。
+
+开发环境从源码构建（需要 Node 22、Python 3.12）：
+
+```sh
+python3.12 -m venv .venv
+.venv/bin/python -m pip install -c constraints.txt '.[ai,dev]'
+npm --prefix frontend ci
+npm --prefix frontend run build
+.venv/bin/python scripts/build_frontend.py
+.venv/bin/codyautomation init
+.venv/bin/codyautomation serve
+```
+
+`constraints.txt` 是当前测试环境的解析版本快照，不会主动安装其中所有包。老 Linux 缺少合适的 tiktoken 二进制包时可能需要 Rust 编译；本机发行包额外附带已验证的 CPython 3.12 / Linux x86_64 wheel，不能用于其他系统或 Python 版本。Docker、macOS 和 Windows 尚未运行验收。
+
+## 第一次使用
+
+1. **模型与环境 → 添加模型**：填模型名称、API Key；兼容服务可指定 Base URL。连接保存只表示配置有效，实际连通以运行结果为准。
+2. **Skill 库**：选择内置 Skill，或编写自己的 `SKILL.md`，按需添加 `scripts/`、`references/` 等文本资源与工具范围。发布后产生不可变版本。
+3. **新建任务**：选择 Skill，说明这次要做什么，选择模型与运行环境。业务参数是可选项，只有对应 Skill 需要时才填写。
+4. **预览**：查看 Agent 的实际工具调用与报告。预览不提交业务状态、不发送平台结果通知；工具仍按所选环境权限执行。
+5. **设置触发和通知**：支持手动、间隔、Cron 与独立鉴权的 Webhook；通知可选飞书应用、飞书群机器人或 HTTP 目标。先保存和预览，再启用计划。
+
+模型 Key 驱动 Agent，不赋予数据权限。Skill 使用 `bytedcli`、`lark-cli`、其他命令或 MCP 时，需要在运行环境安装相应工具并登录；根据任务授予目录和工具权限。首版面向可信管理员和可信 Skill，命令工具以服务账号权限执行，不是多租户代码沙箱。
+
+**Skill 在“Skill 库”编写；自动化任务配置何时、以什么要求运行它。** 同一 Skill 可供多个不同时间、参数、模型和通知目标的任务复用。修改 Skill 会新增版本，已保存任务仍使用绑定版本，需要编辑任务显式选用新版。
+
+内置示例：工作目录简报、条件变化通知、预审监控简报。监控查询位于该 Skill 的辅助脚本中，由 Agent 调用；平台调度器不读取监控数据库。
+
+## 部署与维护
+
+后端 Python 3.12 / FastAPI / SQLite，前端 React / TypeScript / Vite。前端随 wheel 发布；单进程内运行调度、Agent 子进程和通知工作循环，不依赖 Redis。任务、运行、状态与 Outbox 在本地数据库持久化；成功结果与通知意图同事务提交。
+
+```sh
+codyautomation doctor
+codyautomation service install
+codyautomation service start
+codyautomation service status
+```
+
+用户级 systemd 可用时可托管进程；退出登录和宿主重启后的持续运行取决于宿主 user service / linger 设置。浏览器关闭后服务继续运行，开发机关机或休眠后无法执行。
+
+默认目录：数据 `~/.local/share/codyautomation`，主密钥 `~/.config/codyautomation/master.key`。可用 `--data-dir`、`--key-path` 指定，或配置 `CODYAUTOMATION_DATA_DIR`、`CODYAUTOMATION_KEY_PATH`；端口默认 8770。不要让两个进程共享同一数据目录。
+
+远程开发机优先通过 SSH 隧道访问，例如 `ssh -L 8770:127.0.0.1:8770 your-devbox`。对外入口需受控 HTTPS，并设置 `CODYAUTOMATION_COOKIE_SECURE=1`。模型与 CLI 网络能力由环境提供；平台通知默认限制公网 HTTPS，内网接收方需管理员显式配置允许的主机。
+
+备份前停服：
+
+```sh
+codyautomation service stop
+codyautomation backup /safe/path/codyautomation-backup.tar.gz
+```
+
+另行安全备份匹配的主密钥；备份同时包含报告、业务结果和引用中的 Skill。丢失主密钥后不能解密原连接。首版不是高可用集群：重启将不确定 Agent 运行标记中断、正在发送的通知标记未知，不自动重跑有副作用的 Skill。投递未知时先核对目标，再单独重试投递。
+
+## 开发与验证
+
+```sh
+.venv/bin/python -m pytest -q
+.venv/bin/ruff check backend tests scripts
+npm --prefix frontend run build
+.venv/bin/python scripts/build_frontend.py
+.venv/bin/python -m build --wheel
+```
+
+浏览器验证使用隔离实例 `scripts/ui_fixture.py` 与 `scripts/browser_smoke.mjs`，只包含受控模型和合成资料，不能充当真实模型或飞书验收。
+
+## 代码布局
+
+| 目录 | 职责 |
+| --- | --- |
+| `backend/src/codyautomation` | API、调度、Agent 适配、状态、通知与本机管理 |
+| `backend/src/codyautomation/builtin_skills` | 内置 Skill 指令及业务辅助资源 |
+| `frontend` | Skill、任务、运行记录、通知、模型与环境工作台 |
+| `tests` | 事务、执行、工具、API、恢复与投递验证 |
+| `docs` | 中文架构、模块、详细设计、流程、时序与验收 |
+
+MIT License；复用部分的归属与许可见 [NOTICE](NOTICE) 和 [LICENSES/Cody.txt](LICENSES/Cody.txt)。
