@@ -2213,6 +2213,13 @@ function RunDetail({ id, onClose, onCancel, onEditTask }: any) {
   const [r, setR] = useState<Obj | null>(null);
   const [events, setEvents] = useState<Obj[]>([]);
   const [error, setError] = useState("");
+  const latest = [...events]
+    .reverse()
+    .find((e) => ["agent.progress", "agent.tool"].includes(e.event_type));
+  const liveMessage =
+    latest?.event_type === "agent.tool"
+      ? "工具已返回，Agent 继续处理"
+      : latest?.payload?.message || "Agent 正在按 Skill 工作";
   useEffect(() => {
     let alive = true;
     const load = async () => {
@@ -2289,7 +2296,16 @@ function RunDetail({ id, onClose, onCancel, onEditTask }: any) {
               <Clock size={15} />
               {r.finished_at && r.started_at
                 ? ((r.finished_at - r.started_at) / 1000).toFixed(1) + " 秒"
-                : "执行时间以记录为准"}
+                : r.started_at
+                  ? "已运行 " +
+                    Math.max(
+                      0,
+                      Math.floor((Date.now() - r.started_at) / 1000),
+                    ) +
+                    " 秒 / 上限 " +
+                    r.definition.timeout_seconds +
+                    " 秒"
+                  : "等待执行"}
             </span>
           </div>
           {r.error && (
@@ -2334,10 +2350,18 @@ function RunDetail({ id, onClose, onCancel, onEditTask }: any) {
               <Bot size={30} />
               <h3>
                 {["queued", "running", "cancelling"].includes(r.status)
-                  ? "Agent 正在按 Skill 工作"
+                  ? r.status === "queued"
+                    ? "等待执行器接纳"
+                    : r.status === "cancelling"
+                      ? "正在停止 Agent"
+                      : liveMessage
                   : "本次未生成成功结果"}
               </h3>
-              <p>执行完成后可查看实际工具调用、结果和通知回执。</p>
+              <p>
+                {["queued", "running", "cancelling"].includes(r.status)
+                  ? "下方会持续更新会话状态和实际工具记录，报告生成后可下载。"
+                  : "下方保留已收到的执行记录。调整任务后，可先预览核对结果。"}
+              </p>
             </div>
           )}
           <h3 className="detail-heading">执行记录</h3>
@@ -2356,7 +2380,8 @@ function RunDetail({ id, onClose, onCancel, onEditTask }: any) {
                       {
                         queued: "进入队列",
                         running: "开始运行",
-                        "agent.started": "Agent 加载 Skill",
+                        "agent.started": "准备启动 Agent",
+                        "agent.progress": "执行进度",
                         "agent.tool": "工具调用",
                         completed: "Agent 流程结束",
                         failed: "执行失败",
@@ -2368,12 +2393,29 @@ function RunDetail({ id, onClose, onCancel, onEditTask }: any) {
                   {e.event_type === "agent.tool" ? (
                     <details>
                       <summary>
-                        {toolNames[e.payload.tool] || e.payload.tool}
+                        {(
+                          {
+                            "codex.command_execution": "Codex 执行命令",
+                            "codex.mcp_tool_call": "Codex 调用 MCP",
+                            "codex.web_search": "Codex 检索资料",
+                            "codex.file_change": "Codex 处理文件",
+                          } as Obj
+                        )[e.payload.tool] ||
+                          toolNames[e.payload.tool] ||
+                          e.payload.tool}
                       </summary>
                       <pre>{JSON.stringify(e.payload, null, 2)}</pre>
                     </details>
                   ) : (
-                    e.payload.message && <p>{e.payload.message}</p>
+                    <>
+                      {e.payload.message && <p>{e.payload.message}</p>}
+                      {e.payload.command && (
+                        <details>
+                          <summary>查看命令</summary>
+                          <pre>{e.payload.command}</pre>
+                        </details>
+                      )}
+                    </>
                   )}
                 </div>
               </div>

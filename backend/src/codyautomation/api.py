@@ -404,7 +404,7 @@ def create_app(settings: Settings | None = None, workers=True):
         rows = await runtime.store.read(
             lambda db: db.execute(
                 "SELECT sequence,event_type,payload,created_at FROM run_events "
-                "WHERE run_id=? AND sequence>? ORDER BY sequence LIMIT 200",
+                "WHERE run_id=? AND sequence>? ORDER BY sequence LIMIT 500",
                 (run_id, after),
             ).fetchall()
         )

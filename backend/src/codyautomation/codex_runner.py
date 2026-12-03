@@ -19,6 +19,9 @@ async def execute(envelope):
     if not executable:
         raise Problem("CODEX_NOT_INSTALLED", "未找到 Codex CLI，请在工作区与引擎中检查程序路径")
     folder = Path.cwd()
+    context_file = folder / "context.json"
+    context_file.write_text(json.dumps(context, ensure_ascii=False))
+    context_file.chmod(0o600)
     schema = folder / "codex-output-schema.json"
     output = folder / "codex-result.json"
     schema.write_text(json.dumps(output_schema()))
@@ -63,6 +66,7 @@ async def execute(envelope):
         "skill_file": str(Path(envelope["skill_path"]) / "SKILL.md"),
         "skill_directory": envelope["skill_path"],
         "python_executable": sys.executable,
+        "context_file": str(context_file),
         "task": context["task_prompt"],
         "inputs": context["inputs"],
         "event": context["event"],
@@ -89,6 +93,16 @@ async def execute(envelope):
     trace, usage = [], {}
     thread_id, failure, completed = None, None, False
 
+    def publish(event_type, payload):
+        if envelope.get("stream_progress"):
+            print(
+                json.dumps(
+                    {"type": "automation.progress", "event_type": event_type, "payload": payload},
+                    ensure_ascii=False,
+                ),
+                flush=True,
+            )
+
     async def events():
         nonlocal usage, thread_id, failure, completed
         size = 0
@@ -103,29 +117,50 @@ async def execute(envelope):
             kind = value.get("type")
             if kind == "thread.started":
                 thread_id = value.get("thread_id")
+                publish("agent.progress", {"phase": "connected", "message": "Codex 会话已建立"})
+            elif kind == "turn.started":
+                publish("agent.progress", {"phase": "running", "message": "Codex 已开始执行任务"})
             elif kind == "turn.completed":
                 completed, usage = True, value.get("usage", {})
+                publish("agent.progress", {"phase": "validating", "message": "Codex 已返回，正在校验报告"})
             elif kind in {"turn.failed", "error"}:
                 failure = str(value.get("error", value.get("message", "")))
-            elif kind == "item.completed":
+            elif kind in {"item.started", "item.completed"}:
                 item = value.get("item", {})
                 if item.get("type") in {"command_execution", "mcp_tool_call", "web_search", "file_change"}:
+                    if kind == "item.started":
+                        names = {
+                            "command_execution": "执行命令",
+                            "mcp_tool_call": "调用 MCP",
+                            "web_search": "检索资料",
+                            "file_change": "处理文件",
+                        }
+                        publish(
+                            "agent.progress",
+                            {
+                                "phase": "tool_running",
+                                "message": "Codex 正在" + names[item["type"]],
+                                "command": str(item.get("command", ""))[:8000],
+                            },
+                        )
+                        continue
                     if len(trace) >= 100:
                         raise Problem("TOOL_LIMIT", "Codex 工具记录超过本次运行上限")
-                    trace.append(
-                        {
-                            "tool": "codex." + item["type"],
-                            "arguments": {
-                                "command": str(item.get("command", ""))[:8000],
-                                "tool": item.get("tool"),
-                            },
-                            "status": item.get("status", "completed"),
-                            "result_excerpt": str(
-                                item.get("aggregated_output", item.get("result", item.get("changes", "")))
-                            )[:6000],
-                            "exit_code": item.get("exit_code"),
-                        }
-                    )
+                    record = {
+                        "id": item.get("id"),
+                        "tool": "codex." + item["type"],
+                        "arguments": {
+                            "command": str(item.get("command", ""))[:8000],
+                            "tool": item.get("tool"),
+                        },
+                        "status": item.get("status", "completed"),
+                        "result_excerpt": str(
+                            item.get("aggregated_output", item.get("result", item.get("changes", "")))
+                        )[:6000],
+                        "exit_code": item.get("exit_code"),
+                    }
+                    trace.append(record)
+                    publish("agent.tool", record)
 
     async def stderr():
         length = 0
@@ -173,6 +208,7 @@ async def execute(envelope):
                 "tools": trace,
                 "usage": usage,
                 "sandbox": sandbox,
+                "tools_streamed": bool(envelope.get("stream_progress")),
             },
         }
     finally:
@@ -192,4 +228,6 @@ if __name__ == "__main__":
         value = asyncio.run(execute(envelope))
     except Problem as error:
         value = {"error": {"code": error.code, "message": error.message}}
-    print(json.dumps(value, ensure_ascii=False))
+    if envelope.get("stream_progress"):
+        value = {"type": "automation.result", "result": value}
+    print(json.dumps(value, ensure_ascii=False), flush=True)

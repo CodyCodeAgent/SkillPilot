@@ -195,12 +195,29 @@ class Runtime:
                     },
                 )
             )
+
+            async def progress(event_type, payload):
+                safe = json.loads(await self.vault.redact(dump(payload)))
+
+                def write(db):
+                    current = db.execute(
+                        "SELECT status,execution_token FROM runs WHERE id=?", (run["id"],)
+                    ).fetchone()
+                    if (
+                        current
+                        and current["status"] == "running"
+                        and current["execution_token"] == run["execution_token"]
+                    ):
+                        event(db, run["id"], event_type, safe)
+
+                await self.store.write(write)
+
             result, execution = await self.executor.execute(
-                run, skill, context, model, environment, backend=backend
+                run, skill, context, model, environment, backend=backend, on_progress=progress
             )
             safe_execution = json.loads(await self.vault.redact(dump(execution)))
             context["execution"] = safe_execution
-            for tool in safe_execution.get("tools", []):
+            for tool in [] if safe_execution.get("tools_streamed") else safe_execution.get("tools", []):
                 await self.store.write(lambda db, item=tool: event(db, run["id"], "agent.tool", item))
             await self.tasks.complete(run, context, result)
 

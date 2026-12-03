@@ -42,12 +42,48 @@ async def bounded_read(pipe, limit: int, strict: bool):
     return b"".join(chunks)
 
 
+async def read_codex_output(pipe, on_progress):
+    final, size, count = None, 0, 0
+    while line := await pipe.readline():
+        size += len(line)
+        if size > 4 * 1024 * 1024:
+            raise Problem("OUTPUT_TOO_LARGE", "Codex 运行输出超过大小上限")
+        try:
+            value = json.loads(line)
+        except (ValueError, TypeError):
+            raise Problem("INVALID_EXECUTOR_OUTPUT", "Codex 执行器返回了无效的进度数据") from None
+        if value.get("type") == "automation.progress":
+            count += 1
+            if (
+                count > 500
+                or value.get("event_type") not in {"agent.progress", "agent.tool"}
+                or not isinstance(value.get("payload"), dict)
+            ):
+                raise Problem("INVALID_EXECUTOR_OUTPUT", "Codex 进度数据超出允许范围")
+            if on_progress:
+                await on_progress(value["event_type"], value["payload"])
+        else:
+            if final is not None:
+                raise Problem("INVALID_EXECUTOR_OUTPUT", "Codex 返回了重复的最终结果")
+            final = value.get("result") if value.get("type") == "automation.result" else value
+    if final is None:
+        raise Problem("INVALID_EXECUTOR_OUTPUT", "Codex 未返回最终结果")
+    return dump(final).encode()
+
+
 class ProcessExecutor:
     def __init__(self, store: Store, work_root: Path):
         self.store, self.work_root = store, work_root
 
     async def execute(
-        self, run: dict, skill: dict, context: dict, model: dict, environment: dict, backend="cody"
+        self,
+        run: dict,
+        skill: dict,
+        context: dict,
+        model: dict,
+        environment: dict,
+        backend="cody",
+        on_progress=None,
     ):
         run_id = run["id"]
         folder = self.work_root / run_id
@@ -61,6 +97,7 @@ class ProcessExecutor:
             "instructions": skill["instructions"],
             "model": model,
             "environment": environment,
+            "stream_progress": backend == "codex",
         }
         payload = dump(envelope).encode()
         if len(payload) > 1024 * 1024:
@@ -94,6 +131,7 @@ class ProcessExecutor:
                 stderr=asyncio.subprocess.PIPE,
                 cwd=folder,
                 start_new_session=True,
+                limit=2 * 1024 * 1024,
                 env={
                     **{
                         k: os.environ[k]
@@ -129,7 +167,11 @@ class ProcessExecutor:
             if not await self.store.write(register):
                 raise Problem("CANCELLED", "运行已取消")
             readers = [
-                asyncio.create_task(bounded_read(proc.stdout, 1024 * 1024, True)),
+                asyncio.create_task(
+                    read_codex_output(proc.stdout, on_progress)
+                    if backend == "codex"
+                    else bounded_read(proc.stdout, 1024 * 1024, True)
+                ),
                 asyncio.create_task(bounded_read(proc.stderr, 32 * 1024, False)),
             ]
             proc.stdin.write(payload)

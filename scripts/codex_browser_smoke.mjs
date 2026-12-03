@@ -9,6 +9,8 @@ const fixture=path.join(root,'.runtime/codex-ui');
 const evidence=path.join(root,'.runtime/codex-browser-evidence');
 const base='http://127.0.0.1:8771';
 await fs.mkdir(evidence,{recursive:true});
+const checkProgress=process.env.CODY_UI_TEST_PROGRESS==='1';
+if(checkProgress)await fs.unlink(path.join(fixture,'workspace/continue')).catch(()=>{});
 const context=await chromium.launchPersistentContext(path.join(root,'.runtime/codex-browser-profile'),{headless:true,executablePath:process.env.CHROME_PATH,args:['--no-sandbox'],viewport:{width:1440,height:900},acceptDownloads:true});
 await context.addInitScript(()=>{if(!Object.hasOwn)Object.defineProperty(Object,'hasOwn',{value:(object,key)=>Object.prototype.hasOwnProperty.call(object,key),writable:true,configurable:true})});
 const page=context.pages()[0]||await context.newPage();
@@ -39,6 +41,7 @@ try{
   await page.getByRole('button',{name:'添加工作区',exact:true}).click();
   await page.getByLabel('名称',{exact:true}).fill(workspaceName);
   await page.getByLabel('Agent 工作目录',{exact:true}).fill(path.join(fixture,'workspace'));
+  if(checkProgress){await page.getByText('CLI 环境变量与 MCP',{exact:true}).click();await page.getByLabel('附加环境变量（JSON 对象）',{exact:true}).fill(JSON.stringify({CODEX_TEST_MODE:'progress-pause'}));}
   await page.getByRole('button',{name:'保存连接',exact:true}).click();
   await page.getByRole('dialog').waitFor({state:'hidden'});
   await page.screenshot({path:path.join(evidence,'workspaces-and-engines.png')});
@@ -68,6 +71,13 @@ try{
   assert.equal(await page.getByLabel('工作区',{exact:true}).locator('option:checked').textContent(),workspaceName);
   await page.getByRole('button',{name:'取消',exact:true}).click();
   await row.getByRole('button',{name:'预览',exact:true}).click();
+  if(checkProgress){
+    await page.getByRole('heading',{name:'工具已返回，Agent 继续处理',exact:true}).waitFor({timeout:15000});
+    await page.getByText(/已运行 \d+ 秒 \/ 上限/).waitFor();
+    assert.equal(await page.getByRole('heading',{name:'CLI 测试报告',exact:true}).count(),0);
+    await page.screenshot({path:path.join(evidence,'live-progress.png')});
+    await fs.writeFile(path.join(fixture,'workspace/continue'),'continue');
+  }
   await page.getByRole('heading',{name:'CLI 测试报告',exact:true}).waitFor({timeout:30000});
   await page.getByText('实际读取记录 3',{exact:true}).waitFor();
   await page.screenshot({path:path.join(evidence,'codex-report.png')});
@@ -84,7 +94,7 @@ try{
   await page.screenshot({path:path.join(evidence,'codex-task-mobile.png')});
   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
   assert.deepEqual(errors,[]);
-  await fs.writeFile(path.join(evidence,'result.json'),JSON.stringify({status:'passed',taskId:task.id,checks:['custom CLI path and login directory','independent workspace','no model/API key','save and reload','actual controlled CLI subprocess','report download','mobile dialog'],externalModelCalls:0},null,2));
+  await fs.writeFile(path.join(evidence,'result.json'),JSON.stringify({status:'passed',taskId:task.id,checks:['custom CLI path and login directory','independent workspace','no model/API key','save and reload','actual controlled CLI subprocess','report download','mobile dialog',...(checkProgress?['live tool progress and elapsed time before result']:[])],externalModelCalls:0},null,2));
   console.log('Codex 页面验证通过：引擎与工作区独立配置、无 Key 预览、保存读回与报告下载。');
 }catch(error){await page.screenshot({path:path.join(evidence,'failure.png')});console.error(error);console.error(errors);process.exitCode=1}
 finally{await context.close()}
