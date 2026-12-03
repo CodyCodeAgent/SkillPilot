@@ -39,14 +39,20 @@ class Automations:
         value = definition.model_dump()
         skill = await self.catalog.get(value["skill_name"], value["skill_version"])
         manifest = SkillManifest.model_validate(skill["manifest"])
-        if value["executor"] and value["executor"] != manifest.executor:
-            raise Problem("EXECUTOR_MISMATCH", "执行方式需与 Skill 版本一致")
         value.update(
             skill_version=skill["version_id"],
-            executor=manifest.executor,
             inputs=validate_inputs(manifest, value["inputs"]),
         )
-        if value["enabled"]:
+        if value["engine_ref"]:
+            ref = value["engine_ref"]
+            engine = await self.vault.get(ref["id"], ref["revision"])
+            if engine["kind"] != "engine" or engine["config"].get("backend", "codex") != "codex":
+                raise Problem("CONNECTION_KIND", "运行引擎引用的配置类型不正确")
+            ref["revision"] = engine["revision"]
+            value["executor"] = "codex"
+        if value["executor"] == "codex":
+            value["model_ref"] = None
+        if value["enabled"] and value["executor"] == "cody":
             if not importlib.util.find_spec("cody"):
                 raise Problem("EXECUTOR_UNAVAILABLE", "尚未安装 AI 执行器，请安装项目的 ai 扩展", 503)
             if not value["model_ref"]:
@@ -82,8 +88,19 @@ class Automations:
                 raise Problem("REVISION_CONFLICT", "任务已更新，请刷新后再保存", 409)
             previous = json.loads(old["definition_json"]) if old else None
             revision = old["current_revision"] + 1 if old else 1
-            semantics = ("skill_name", "skill_version", "inputs", "task_prompt", "environment_ref")
-            changed_state = old and any(previous[k] != value[k] for k in semantics)
+            semantics = (
+                "skill_name",
+                "skill_version",
+                "inputs",
+                "task_prompt",
+                "environment_ref",
+                "engine_ref",
+                "executor",
+                "codex_sandbox",
+            )
+            changed_state = old and any(
+                previous.get(k, "read-only" if k == "codex_sandbox" else None) != value[k] for k in semantics
+            )
             state_epoch = (old["state_epoch"] + bool(changed_state)) if old else 1
             schedule_changed = old and previous["trigger"] != value["trigger"]
             schedule_epoch = old["schedule_epoch"] + bool(schedule_changed) if old else 1
@@ -173,7 +190,7 @@ class Automations:
                 raise Problem("MAINTENANCE_PAUSED", "服务正在恢复核查，暂不接纳新运行", 503)
             row = task_row(db, task_id)
             value = json.loads(row["definition_json"])
-            if not value["model_ref"]:
+            if value["executor"] == "cody" and not value["model_ref"]:
                 raise Problem("MODEL_NOT_CONFIGURED", "请先配置模型 API Key 并为任务选择模型", 409)
             if origin != "manual" and not row["enabled"]:
                 raise Problem("TASK_DISABLED", "任务未启用", 409)

@@ -24,6 +24,10 @@ if [[ ${#packages[@]} -ne 1 ]]; then
   printf '%s\n' '发行包应包含一个 CodyAutomation wheel。' >&2
   exit 1
 fi
-"$install_dir/venv/bin/python" -m pip install --find-links "$release_dir/wheels" -c "$release_dir/constraints.txt" "${packages[0]}[ai]"
+package_spec="${packages[0]}"
+if [[ "${CODY_INSTALL_SDK:-0}" == "1" ]]; then
+  package_spec="${packages[0]}[ai]"
+fi
+"$install_dir/venv/bin/python" -m pip install --find-links "$release_dir/wheels" -c "$release_dir/constraints.txt" "$package_spec"
 "$install_dir/venv/bin/codyautomation" init
 printf '\n安装完成，启动命令：\n%s\n' "$install_dir/venv/bin/codyautomation serve"

@@ -4,6 +4,7 @@ import hmac
 import importlib.metadata
 import json
 import logging
+import re
 import secrets
 import time
 from contextlib import asynccontextmanager
@@ -94,6 +95,7 @@ def validate_connection(value: ConnectionInput, creating: bool):
         "feishu_webhook": ("url",),
         "http": ("url",),
         "environment": ("workdir",),
+        "engine": (),
     }[kind]
     if creating and any(not c.get(key) for key in required):
         raise Problem("CONNECTION_INCOMPLETE", "连接配置缺少必填项：" + "、".join(required))
@@ -107,6 +109,28 @@ def validate_connection(value: ConnectionInput, creating: bool):
                 or parts.password
             ):
                 raise Problem("INVALID_URL", "地址需为不含账号密码的 HTTP(S) URL")
+    if kind == "engine":
+        if c.get("backend", "codex") != "codex":
+            raise Problem("ENGINE_NOT_SUPPORTED", "此引擎配置目前支持本机 Codex CLI")
+        if set(c) - {"backend", "codex_binary", "codex_home", "codex_profile"}:
+            raise Problem(
+                "INVALID_ENGINE_CONFIG",
+                "运行引擎仅配置程序、登录目录和 CLI Profile；工作目录和工具环境请在工作区配置",
+            )
+        for key in ("codex_binary", "codex_home"):
+            if c.get(key) is not None and (
+                not isinstance(c[key], str) or any(ch in c[key] for ch in ("\n", "\r", "\x00"))
+            ):
+                raise Problem("INVALID_CODEX_CONFIG", "Codex 路径需要单个可执行文件或目录，不能包含命令参数")
+        if c.get("codex_home") and not Path(c["codex_home"]).expanduser().is_dir():
+            raise Problem("CODEX_HOME_UNAVAILABLE", "Codex 登录目录不存在，请先在服务所在机器完成 CLI 登录")
+        if c.get("codex_profile") and (
+            not isinstance(c["codex_profile"], str)
+            or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}", c["codex_profile"])
+        ):
+            raise Problem(
+                "INVALID_CODEX_PROFILE", "Codex Profile 需要已有配置名称，仅支持英文、数字、连字符和下划线"
+            )
     if kind == "environment":
         if c.get("allowed_tools") is not None and set(c["allowed_tools"]) - set(
             DEFAULT_TOOLS + ["mcp_call", "mcp_list_tools"]
@@ -427,6 +451,8 @@ def create_app(settings: Settings | None = None, workers=True):
     async def test_connection(connection_id: str, value: TestConnection):
         target = await runtime.vault.get(connection_id, reveal=True)
         if not value.send:
+            if target["kind"] == "engine":
+                return {"status": "checked", "codex": await runtime.codex_status(config=target["config"])}
             return {"status": "configured", "message": "配置可读取；尚未向外部发送请求"}
         if target["kind"] not in {"feishu_app", "feishu_webhook"}:
             raise Problem("TEST_NOT_SUPPORTED", "此入口仅支持向已配置飞书目标发送测试卡片")
@@ -472,7 +498,12 @@ def create_app(settings: Settings | None = None, workers=True):
             "agent_version": importlib.metadata.version("cody-ai")
             if runtime.health()["agent_installed"]
             else None,
+            "codex": await runtime.codex_status(),
         }
+
+    @app.post(API + "/runtimes/codex/check")
+    async def check_codex():
+        return await runtime.codex_status(refresh=True)
 
     static = Path(__file__).parent / "static"
     if static.exists():

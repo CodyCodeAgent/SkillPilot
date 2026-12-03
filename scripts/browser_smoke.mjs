@@ -51,8 +51,9 @@ try {
   await proof.getByRole('button',{name:/用此 Skill 创建任务/}).click();
   await page.getByLabel('任务名称',{exact:true}).fill(taskName);
   await page.getByLabel('这次希望 Agent 做什么').fill('按 Skill 调用 scripts/collect.py，读取工作目录 records.json 的实际记录数并生成报告。');
-  await page.locator('label').filter({hasText:'模型服务'}).locator('select').selectOption({label:'受控测试模型'});
-  await page.getByLabel('Agent 运行环境').selectOption({label:'测试工作目录'});
+  await page.getByLabel('运行引擎',{exact:true}).selectOption('cody');
+  await page.getByLabel('模型服务',{exact:true}).selectOption({label:'受控测试模型'});
+  await page.getByLabel('工作区',{exact:true}).selectOption({label:'测试工作目录'});
   await page.locator('.step-tabs button').nth(2).click();
   await page.getByRole('button',{name:'保存任务',exact:true}).click();
   await page.getByRole('dialog').waitFor({state:'hidden'});

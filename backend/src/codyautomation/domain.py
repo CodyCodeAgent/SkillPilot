@@ -36,6 +36,7 @@ class SkillManifest(Model):
     name: str = Field(pattern=r"^[a-z][a-z0-9-]{1,63}$")
     display_name: str = Field(min_length=1, max_length=80)
     description: str = Field(default="", max_length=1000)
+    # Retained for already published packages; the task chooses the execution backend.
     executor: Literal["cody"] = "cody"
     input_schema: dict[str, Parameter] = Field(default_factory=dict)
     defaults: dict[str, Any] = Field(default_factory=dict)
@@ -112,12 +113,14 @@ class TaskDefinition(Model):
     name: str = Field(min_length=1, max_length=120)
     skill_name: str
     skill_version: str = "latest"
-    executor: Literal["cody"] = "cody"
+    executor: Literal["cody", "codex"] = "cody"
+    codex_sandbox: Literal["read-only", "workspace-write"] = "read-only"
     task_prompt: str = Field(
         default="请按该 Skill 完成本次任务，并给出有依据的结果。", min_length=1, max_length=16384
     )
     inputs: dict[str, Any] = Field(default_factory=dict)
     model_ref: Ref | None = None
+    engine_ref: Ref | None = None
     environment_ref: Ref | None = None
     trigger: Trigger = Field(default_factory=Trigger)
     actions: list[Action] = Field(default_factory=lambda: [Action(id="report", kind="artifact")])
@@ -167,7 +170,7 @@ class SkillResult(Model):
 
 class ConnectionInput(Model):
     name: str = Field(min_length=1, max_length=120)
-    kind: Literal["environment", "model", "feishu_app", "feishu_webhook", "http"]
+    kind: Literal["environment", "engine", "model", "feishu_app", "feishu_webhook", "http"]
     config: dict[str, Any]
     expected_revision: int | None = None
 

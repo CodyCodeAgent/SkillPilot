@@ -134,3 +134,84 @@ def test_body_limit(tmp_path):
     with instance as client:
         r = client.post("/api/v1/hooks/anything", content=b"x" * (1024 * 1024 + 1))
         assert r.status_code == 413
+
+
+def test_workspace_and_engine_are_independent_and_codex_needs_no_model(tmp_path):
+    instance, settings = logged_in(tmp_path)
+    with instance as client:
+        authenticate(client, settings)
+        workspace = client.post(
+            "/api/v1/connections",
+            json={"name": "我的工作区", "kind": "environment", "config": {"workdir": str(tmp_path)}},
+        ).json()
+        engine = client.post(
+            "/api/v1/connections",
+            json={
+                "name": "我的 Codex",
+                "kind": "engine",
+                "config": {"codex_binary": "/opt/my-codex/bin/codex"},
+            },
+        )
+        assert engine.status_code == 201, engine.text
+        engine = engine.json()
+        bad = client.post(
+            "/api/v1/connections",
+            json={"name": "混合配置", "kind": "engine", "config": {"workdir": str(tmp_path)}},
+        )
+        assert bad.status_code == 422 and bad.json()["error"]["code"] == "INVALID_ENGINE_CONFIG"
+        task = client.post(
+            "/api/v1/automations",
+            json={
+                "name": "无需 API Key",
+                "skill_name": "workspace-brief",
+                "engine_ref": {"id": engine["id"]},
+                "environment_ref": {"id": workspace["id"]},
+                "enabled": True,
+            },
+        )
+        assert task.status_code == 201, task.text
+        saved = task.json()
+        assert saved["definition"]["executor"] == "codex" and saved["definition"]["model_ref"] is None
+        assert saved["definition"]["engine_ref"]["revision"] == 1
+        admitted = client.post(
+            "/api/v1/automations/" + saved["id"] + "/runs",
+            json={"mode": "preview"},
+            headers={"Idempotency-Key": "no-api-key"},
+        )
+        assert admitted.status_code == 202, admitted.text
+        detail = client.get("/api/v1/runs/" + admitted.json()["run_id"]).json()
+        assert detail["definition"]["engine_ref"]["id"] != detail["definition"]["environment_ref"]["id"]
+        assert (
+            client.post(
+                "/api/v1/automations",
+                json={
+                    "name": "禁止扩大权限",
+                    "skill_name": "workspace-brief",
+                    "executor": "codex",
+                    "codex_sandbox": "danger-full-access",
+                },
+            ).status_code
+            == 422
+        )
+
+
+def test_engine_probe_uses_chosen_login_directory(tmp_path, monkeypatch):
+    from unittest.mock import AsyncMock
+
+    instance, settings = logged_in(tmp_path)
+    with instance as client:
+        authenticate(client, settings)
+        checker = AsyncMock(return_value={"installed": True, "logged_in": True, "auth": "chatgpt"})
+        monkeypatch.setattr(client.app.state.runtime, "codex_status", checker)
+        engine = client.post(
+            "/api/v1/connections",
+            json={
+                "name": "另一个 CLI 配置",
+                "kind": "engine",
+                "config": {"codex_binary": "/opt/codex", "codex_home": str(tmp_path)},
+            },
+        ).json()
+        checked = client.post("/api/v1/connections/" + engine["id"] + "/test", json={})
+        assert checked.status_code == 200 and checked.json()["codex"]["logged_in"]
+        assert checker.call_args.kwargs["config"]["codex_home"] == str(tmp_path)
+        assert client.post("/api/v1/runtimes/codex/check", json={}).status_code == 200

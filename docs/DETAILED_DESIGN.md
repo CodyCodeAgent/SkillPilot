@@ -7,11 +7,11 @@
 | 模块 | 职责 |
 | --- | --- |
 | SkillCatalog | 发布 SKILL.md 和可选资源，校验包内路径、生成 SHA-256 版本 |
-| AutomationService | 绑定 Skill、任务要求、参数、模型、环境、计划与通知 |
+| AutomationService | 绑定 Skill、任务要求、参数、工作区、引擎、计划与通知 |
 | AdmissionService | 入站认证、触发幂等、同任务互斥、容量与配置快照 |
 | Scheduler | 扫描到期计划，原子接纳并推进日程 |
-| AgentExecutor | 子进程加载确定版本 Skill，通过公开 Cody SDK 运行 Agent |
-| RuntimeEnvironment | 工作目录、工具许可、CLI 环境变量和可选 MCP |
+| AgentExecutor | 子进程加载确定版本 Skill，选择本机 Codex CLI 或公开 Cody SDK |
+| RuntimeEnvironment | 独立工作区：工作目录与工具环境；独立运行引擎：程序、登录目录、Profile |
 | ResultService | 校验 Agent 结果，同事务保存报告、业务状态、事件与 Outbox |
 | DeliveryWorker | 独立发送、保存回执、失败退避与未知结果处理 |
 | ConnectionVault | 加密模型、环境与通知凭据；提供脱敏配置 |
@@ -23,7 +23,7 @@
 
 ## 2. Skill 包与版本
 
-标准包的必需文件为 SKILL.md，包含 name、description 的 YAML 头部和 Markdown 指令。可选目录为 scripts/、references/、assets/。平台附加的 skill.json 保存中文名称、参数表单元数据和进一步收窄的工具范围，不作为业务流程定义。
+标准包的必需文件为 SKILL.md，包含 name、description 的 YAML 头部和 Markdown 指令。可选目录为 scripts/、references/、assets/。平台附加的 skill.json 保存中文名称、参数表单元数据和进一步收窄的 Cody SDK 工具范围，不作为业务流程定义。
 
 脚本属于 Agent 可调用的资源，不设置平台自动执行的脚本入口。仅写 SKILL.md 也可以成为可运行 Skill；Agent 是否能完成任务取决于指令、可用工具、模型和实际权限。
 
@@ -36,21 +36,21 @@ skills / 名称 / 版本 / 名称 / SKILL.md。
 
 ## 3. 任务定义
 
-任务字段包括 name、skill_name、skill_version、task_prompt、inputs、model_ref、environment_ref、trigger、actions、timeout_seconds、enabled。
+任务字段包括 name、skill_name、skill_version、task_prompt、inputs、executor、engine_ref、model_ref、environment_ref、codex_sandbox、trigger、actions、timeout_seconds、enabled。
 
-task_prompt 描述本次要做什么。inputs 为可选结构化业务参数，不是数据源配置。模型与环境引用在保存时解析到确定修订；凭据值不进入 Run 快照。
+task_prompt 描述本次要做什么。inputs 为可选结构化业务参数，不是数据源配置。引擎、模型与工作区引用在保存时解析到确定修订；凭据值不进入 Run 快照。
 
-更换 Skill、任务要求、业务参数或环境时创建新的 state_epoch，旧运行只能提交到自己的代次。修改日程或通知保持业务状态。修改日程同时产生 schedule_epoch，避免不同计划的触发标识冲突。
+更换 Skill、任务要求、业务参数、工作区或引擎时创建新的 state_epoch，旧运行只能提交到自己的代次。修改日程或通知保持业务状态。修改日程同时产生 schedule_epoch，避免不同计划的触发标识冲突。
 
-新任务默认停用；可以先保存未配置模型的草稿，发起 Agent 运行或启用计划前必须配置模型。停用阻止新定时/Webhook 并取消排队，正在运行的 Agent 通过单独取消操作处理。删除软删除且拒绝有活动 Run 的任务。
+新任务默认停用；可以先保存未配置模型的草稿，Cody SDK 执行需要绑定 API 模型，Codex 执行使用 CLI 登录，不要求 model_ref。停用阻止新定时/Webhook 并取消排队，正在运行的 Agent 通过单独取消操作处理。删除软删除且拒绝有活动 Run 的任务。
 
 ## 4. Agent 执行协议
 
 平台输入包含 schema_version、run_id、mode、task_prompt、inputs、event、previous_state、Skill 文件位置与运行环境引用。不包含预先取得的业务数据，也不要求 source_refs。
 
-执行器通过公开 SDK 配置模型、Skill 目录、工作目录、工具范围、前后工具钩子、取消与调用预算。Agent 先加载 Skill，再在运行中选择工具。配置的 MCP 由 SDK 接入；宿主 CLI 使用对应运行环境的 PATH、认证与必要环境变量。
+Cody 执行器通过公开 SDK 配置模型、Skill 目录、工作目录、工具范围、前后工具钩子、取消与调用预算。Agent 先加载 Skill，再在运行中选择工具。配置的 MCP 由 SDK 接入；宿主 CLI 使用对应运行环境的 PATH、认证与必要环境变量。
 
-工具许可由运行环境授予，Skill 只能进一步收窄。SDK include_tools 与执行前钩子共同落实范围；未开放的工具不能仅靠提示词临时获得。exec_command 属于可信代码执行能力，目录限制不等于强操作系统沙箱。
+Cody SDK 工具许可由运行环境授予，Skill 只能进一步收窄。SDK include_tools 与执行前钩子共同落实范围；未开放的工具不能仅靠提示词临时获得。exec_command 属于可信代码执行能力，目录限制不等于强操作系统沙箱。
 
 Agent 最终返回统一结果：
 schema_version=1、title、body、data、events、state、warnings。
@@ -58,7 +58,19 @@ schema_version=1、title、body、data、events、state、warnings。
 
 事件包含稳定 id、type 与 payload。state 缺省/null 保留旧状态，空对象表示清空。Agent 负责根据实际证据判断状态；取数失败不能由平台补造零值。源时间与新鲜度的业务解释由 Skill 处理，平台保留实际工具轨迹供核对。
 
-工具记录来自真实 SDK 钩子，记录工具名、参数和有界结果摘要。它们与模型正文分开显示。模型自行描述“已调用工具”不替代工具记录。首版工具轨迹在执行完成后回写，不能宣称逐条实时直播。
+工具记录来自真实 SDK 钩子或 Codex JSONL 工具事件，记录工具名、参数和有界结果摘要。它们与模型正文分开显示。模型自行描述“已调用工具”不替代工具记录。首版工具轨迹在执行完成后回写，不能宣称逐条实时直播。
+
+### Codex CLI 执行适配
+
+独立运行引擎配置 kind=engine，包含可选 codex_binary、codex_home、codex_profile。工作区仍使用 environment_ref 绑定，两个对象独立修订与复用。任务 engine_ref 指向已保存的 Codex 引擎时，executor 解析为 codex，model_ref 清空；不指定 engine_ref 时可以使用本机默认 Codex。Skill 中历史 executor 字段只保留包兼容，不再限制任务选择引擎。
+
+子进程调用 codex exec --json --ephemeral，明确选择 read-only 或 workspace-write，禁用交互式提权且不使用绕过沙箱参数。设置工作目录与输出 JSON Schema，通过 stdin 交付任务。先读取固定版本 SKILL.md，由 Codex 自主调用实际工具；平台不预取资料。
+
+Codex 登录与模型/MCP 设置由所选 CODEX_HOME 和已有 Profile 管理，平台不解析或保存登录 Token。命令路径按参数数组调用，支持含空格的可执行文件路径，不经 shell 拼接。只保存白名单配置；程序不可执行、登录失效、任务超时或无效结果会失败，不转成成功报告。
+
+Codex 输出对象使用严格 schema，开放业务对象通过 JSON 字符串传输，再校验为统一 SkillResult。JSONL 事件提供实际命令、MCP 与文件操作摘要；回写 Run 时脱敏。CLI 成功退出但没有完成事件或有效结果，仍记失败。Codex 的文件/MCP/规则权限由其自身配置管理，不声称 SDK 的工具白名单或目录限制对 CLI 生效。
+
+当前每次自动化启动独立 CLI 运行；截图中的 App Server 长会话、审批交互与 Thread 复用不是本次实现。需要对话式机器人时，可以继续增加 App Server 适配，不改变工作区、Skill 和任务的边界。
 
 ## 5. 时间、并发、取消与恢复
 
@@ -66,7 +78,7 @@ schema_version=1、title、body、data、events、state、warnings。
 
 同一幂等键必须对应同一任务、触发类型、模式与事件摘要。重试返回原 Run；内容变化返回冲突。接纳事务同时写 queued Run、配置快照和任务占用；定时还原子推进 next_due。忙碌记录跳过，全局容量满保留到期点，错过周期合并处理。
 
-工作器原子领取 Run 并写 execution_token。整体超时覆盖 Agent SDK 和工具调用。子进程以独立进程组启动，先登记进程身份再交付输入；取消与超时回收进程组。Linux 设置父进程退出保护。
+工作器原子领取 Run 并写 execution_token。整体超时覆盖 Agent SDK / Codex CLI 和工具调用。子进程以独立进程组启动，先登记进程身份再交付输入；取消与超时回收进程组。Linux 设置父进程退出保护。
 
 queued 可直接 cancelled；running 先 cancelling 再 cancelled。结果提交只接受 running 和匹配 token，拒绝迟到结果。结果事务先完成则取消不能回滚。
 
@@ -91,7 +103,7 @@ Outbox 固定目标修订、渲染内容和幂等标识。投递失败只处理�
 | skills / skill_versions | 名称、不可变内容摘要、包位置与发布信息 |
 | automations / automation_revisions | 当前任务、历史定义、日程与状态代次 |
 | automation_states | Skill 返回的每任务业务状态 |
-| connections / connection_versions / secrets | 模型、工具环境、通知目标及加密凭据 |
+| connections / connection_versions / secrets | 运行引擎、模型、工作区、通知目标及加密凭据 |
 | runs / run_events | 配置快照、Run 状态、Agent 轨迹、结果与错误 |
 | artifacts | 按 Run 归属的 Markdown 文本产物 |
 | outbox / delivery_attempts | 外发意图、尝试与回执 |
@@ -115,8 +127,9 @@ Outbox 固定目标修订、渲染内容和幂等标识。投递失败只处理�
 | POST automations/{id}/webhook-token；POST hooks/{id} | 入站 token 与外部事件触发 |
 | GET runs、runs/{id}、runs/{id}/events | 状态、结果与实际执行记录 |
 | POST runs/{id}/cancel；GET runs/{id}/artifacts/{id}/download | 取消与按归属下载 |
-| GET/POST connections；GET/PUT connections/{id} | 模型、Agent 环境与通知目标 |
-| POST connections/{id}/test | 静态配置检查或显式发送测试卡片 |
+| GET/POST connections；GET/PUT connections/{id} | 工作区、运行引擎、API 模型与通知目标 |
+| POST connections/{id}/test | 检查指定 Codex 引擎登录、静态配置或显式发送测试卡片 |
+| POST runtimes/codex/check | 重新检测服务账号默认 Codex 位置与登录；不发起模型任务 |
 | GET deliveries；POST deliveries/{id}/retry | 查询与单独处理投递 |
 | GET settings、health/live、health/ready | 配置视图与服务诊断 |
 

@@ -1,4 +1,4 @@
-import React, { useEffect, useState, useRef } from "react";
+import React, { useEffect, useState, useRef, useId } from "react";
 import { createRoot } from "react-dom/client";
 import {
   Activity,
@@ -58,7 +58,8 @@ const labels: Obj = {
 };
 const kinds: Obj = {
   model: "模型服务",
-  environment: "Agent 运行环境",
+  environment: "工作区",
+  engine: "Codex 运行引擎",
   feishu_webhook: "飞书群机器人",
   feishu_app: "飞书应用机器人",
   http: "结果 Webhook",
@@ -80,14 +81,16 @@ const date = (n?: number, zone = "Asia/Shanghai") =>
     ? new Date(n).toLocaleString("zh-CN", { hour12: false, timeZone: zone })
     : "—";
 const short = (s: string) => s.slice(0, 8);
-const blankTask = (): Obj => ({
+const blankTask = (executor = "cody"): Obj => ({
   name: "",
   skill_name: "",
   skill_version: "latest",
-  executor: "cody",
+  executor,
+  codex_sandbox: "read-only",
   task_prompt: "请按该 Skill 完成本次任务，并给出有依据的结果。",
   inputs: {},
   model_ref: null,
+  engine_ref: null,
   environment_ref: null,
   trigger: {
     kind: "manual",
@@ -117,12 +120,20 @@ function Button({ children, loading = false, ...props }: any) {
   );
 }
 function Field({ label, hint, children }: any) {
+  const id = useId();
   return (
-    <label className="field">
-      <span className="field-label">{label}</span>
-      {children}
-      {hint && <small>{hint}</small>}
-    </label>
+    <div className="field">
+      <label className="field-label" htmlFor={id}>
+        {label}
+      </label>
+      {React.isValidElement(children)
+        ? React.cloneElement(children as React.ReactElement<any>, {
+            id,
+            "aria-describedby": hint ? id + "-hint" : undefined,
+          })
+        : children}
+      {hint && <small id={id + "-hint"}>{hint}</small>}
+    </div>
   );
 }
 function Empty({ icon: Icon = Bot, title, children, action }: any) {
@@ -328,7 +339,7 @@ function App() {
     tasks: ["自动化任务", "按计划唤醒 Agent，由 Skill 完成工作。"],
     skills: ["Skill 库", "把取数方法、业务判断和处理策略写进 Skill。"],
     runs: ["运行记录", "查看每次 Agent 执行的结果、工具记录和投递状态。"],
-    settings: ["模型与运行环境", "配置模型、Agent 可用的工具与执行环境。"],
+    settings: ["工作区与运行引擎", "选择工作目录、Agent 引擎和可用工具。"],
     targets: ["通知目标", "选择结果发到哪里，查看独立投递回执。"],
   };
   return (
@@ -349,7 +360,7 @@ function App() {
             ["skills", BookOpen, "Skill 库"],
             ["runs", FileText, "运行记录"],
             ["targets", Bell, "通知目标"],
-            ["settings", Settings, "模型与环境"],
+            ["settings", Settings, "工作区与引擎"],
           ].map(([id, Icon, title]: any) => (
             <button
               key={id}
@@ -403,7 +414,13 @@ function App() {
             {page === "tasks" && (
               <Button
                 className="primary"
-                onClick={() => setTaskEditor({ definition: blankTask() })}
+                onClick={() =>
+                  setTaskEditor({
+                    definition: blankTask(
+                      settings.codex?.installed ? "codex" : "cody",
+                    ),
+                  })
+                }
               >
                 <Plus size={17} />
                 新建任务
@@ -442,22 +459,25 @@ function App() {
         )}
         {page === "tasks" && (
           <>
-            {!connections.some((c) => c.kind === "model") && (
-              <div className="setup-strip">
-                <Bot size={24} />
-                <div>
-                  <strong>先连接模型，让 Agent 开始工作</strong>
-                  <p>
-                    配置 API Key 和模型后，Agent 就能加载
-                    Skill、调用工具并完成任务。
-                  </p>
+            {!connections.some((c) => c.kind === "model") &&
+              !settings.codex?.logged_in && (
+                <div className="setup-strip">
+                  <Bot size={24} />
+                  <div>
+                    <strong>选择已登录的 Codex，或连接模型服务</strong>
+                    <p>
+                      本机 Codex 可以复用 CLI 登录；Cody SDK 使用模型 API
+                      Key。两种方式都由 Agent 按 Skill 完成任务。
+                    </p>
+                  </div>
+                  <Button
+                    onClick={() => setConnectionEditor({ kind: "model" })}
+                  >
+                    配置模型
+                    <ArrowRight size={16} />
+                  </Button>
                 </div>
-                <Button onClick={() => setConnectionEditor({ kind: "model" })}>
-                  配置模型
-                  <ArrowRight size={16} />
-                </Button>
-              </div>
-            )}
+              )}
             <div className="section-bar">
               <div className="tabs">
                 <button className="selected" onClick={() => setFilter("")}>
@@ -478,7 +498,13 @@ function App() {
                 action={
                   <Button
                     className="primary"
-                    onClick={() => setTaskEditor({ definition: blankTask() })}
+                    onClick={() =>
+                      setTaskEditor({
+                        definition: blankTask(
+                          settings.codex?.installed ? "codex" : "cody",
+                        ),
+                      })
+                    }
                   >
                     <Plus size={16} />
                     创建第一个任务
@@ -633,7 +659,9 @@ function App() {
                       onClick={() =>
                         setTaskEditor({
                           definition: {
-                            ...blankTask(),
+                            ...blankTask(
+                              settings.codex?.installed ? "codex" : "cody",
+                            ),
                             name: s.manifest.display_name,
                             skill_name: s.name,
                           },
@@ -715,8 +743,60 @@ function App() {
           <>
             <div className="section-title">
               <div>
-                <h2>模型服务</h2>
-                <p>Agent 用模型理解 Skill、选择工具并形成结果。</p>
+                <h2>本机 Codex CLI</h2>
+                <p>
+                  复用运行后台的系统账号已登录的 Codex，无需在这里填写 API Key。
+                </p>
+              </div>
+              <Button
+                onClick={async () => {
+                  try {
+                    const value = await api(
+                      "/runtimes/codex/check",
+                      "POST",
+                      {},
+                    );
+                    setSettings({ ...settings, codex: value });
+                    setNotice(value.message);
+                  } catch (e: any) {
+                    setError(e.message);
+                  }
+                }}
+              >
+                检查 Codex
+              </Button>
+            </div>
+            <div className="default-environment">
+              <Terminal size={23} />
+              <div>
+                <strong>
+                  {settings.codex?.logged_in
+                    ? "已检测到 Codex 登录"
+                    : settings.codex?.installed
+                      ? "Codex 已安装，尚未检测到登录"
+                      : "尚未找到 Codex CLI"}
+                </strong>
+                <p>
+                  {settings.codex?.binary ||
+                    "默认从 PATH 查找 codex，可在运行环境中指定绝对路径。"}
+                </p>
+                <small>
+                  {settings.codex?.version}
+                  {settings.codex?.auth === "chatgpt"
+                    ? " · ChatGPT 登录"
+                    : ""}{" "}
+                  · 实际执行受账号额度与 CLI
+                  策略限制。首次使用请在后台所在机器运行 codex login。
+                </small>
+              </div>
+            </div>
+            <div className="section-title">
+              <div>
+                <h2>模型服务 · Cody SDK</h2>
+                <p>
+                  使用 API Key 运行 Cody Agent；选择 Codex CLI
+                  的任务不需要配置这一项。
+                </p>
               </div>
               <Button onClick={() => setConnectionEditor({ kind: "model" })}>
                 <Plus size={16} />
@@ -730,20 +810,49 @@ function App() {
             />
             <div className="section-title">
               <div>
-                <h2>Agent 运行环境</h2>
-                <p>默认在本机工作目录执行，也可配置工具、CLI 环境和 MCP。</p>
+                <h2>指定运行引擎</h2>
+                <p>
+                  可保存多套 Codex 程序路径、登录目录和 Profile，任务按需选用。
+                </p>
+              </div>
+              <Button onClick={() => setConnectionEditor({ kind: "engine" })}>
+                <Plus size={16} />
+                添加运行引擎
+              </Button>
+            </div>
+            <ConnectionList
+              values={connections.filter((c) => c.kind === "engine")}
+              onEdit={setConnectionEditor}
+              empty="默认使用上方检测到的本机 Codex；需要其他位置时添加运行引擎。"
+              onCheck={async (c: Obj) => {
+                try {
+                  const v = await api(
+                    "/connections/" + c.id + "/test",
+                    "POST",
+                    {},
+                  );
+                  setNotice(v.codex.message);
+                } catch (e: any) {
+                  setError(e.message);
+                }
+              }}
+            />
+            <div className="section-title">
+              <div>
+                <h2>工作区</h2>
+                <p>指定工作目录与工具环境；可被不同任务和运行引擎复用。</p>
               </div>
               <Button
                 onClick={() => setConnectionEditor({ kind: "environment" })}
               >
                 <Plus size={16} />
-                添加环境
+                添加工作区
               </Button>
             </div>
             <div className="default-environment">
               <Folder size={23} />
               <div>
-                <strong>本机默认环境</strong>
+                <strong>本机默认工作区</strong>
                 <p>{settings.default_workspace}</p>
                 <small>
                   使用服务账号已有的 CLI 和登录状态；业务取数方法由 Skill 定义。
@@ -761,7 +870,7 @@ function App() {
               <div>
                 <strong>运行状态</strong>
                 <p>
-                  Agent SDK：
+                  Cody SDK（可选）：
                   {settings.runtime?.agent_installed
                     ? "已安装 " + settings.agent_version
                     : "尚未安装 ai 扩展"}{" "}
@@ -779,7 +888,7 @@ function App() {
           <>
             <ConnectionList
               values={connections.filter(
-                (c) => !["model", "environment"].includes(c.kind),
+                (c) => !["model", "environment", "engine"].includes(c.kind),
               )}
               onEdit={setConnectionEditor}
               empty="添加飞书群机器人、应用机器人或结果 Webhook，然后在任务里选择。"
@@ -865,6 +974,7 @@ function App() {
           value={taskEditor}
           skills={skills}
           connections={connections}
+          codex={settings.codex}
           saving={busy}
           onClose={() => setTaskEditor(null)}
           onSave={async (v: any) => {
@@ -1106,6 +1216,7 @@ function TaskEditor({
   value,
   skills,
   connections,
+  codex,
   saving,
   onSave,
   onClose,
@@ -1252,14 +1363,16 @@ function TaskEditor({
                     ? "保存时绑定最新版本"
                     : short(v.skill_version)}
                 </small>
-                <small>
-                  此 Skill 的工具范围：
-                  {(skill.manifest.allowed_tools || []).length
-                    ? skill.manifest.allowed_tools
-                        .map((name: string) => toolNames[name] || name)
-                        .join("、")
-                    : "使用运行环境授权的工具"}
-                </small>
+                {v.executor === "cody" && (
+                  <small>
+                    Cody SDK 工具范围：
+                    {(skill.manifest.allowed_tools || []).length
+                      ? skill.manifest.allowed_tools
+                          .map((name: string) => toolNames[name] || name)
+                          .join("、")
+                      : "使用运行环境授权的工具"}
+                  </small>
+                )}
                 {value.id && (
                   <button
                     type="button"
@@ -1317,36 +1430,101 @@ function TaskEditor({
                 </Field>
               ),
             )}
-          <div className="form-grid">
-            <Field
-              label="模型服务"
-              hint={
-                models.length
-                  ? ""
-                  : "先在“模型与环境”添加模型，也可先保存停用的任务。"
+          <Field
+            label="运行引擎"
+            hint="Skill 定义做事方法；引擎与工作区可以分别选择。"
+          >
+            <select
+              value={
+                v.engine_ref
+                  ? "engine:" + v.engine_ref.id
+                  : v.executor || "cody"
               }
+              onChange={(e) => {
+                const engine = connections.find(
+                  (c: Obj) => "engine:" + c.id === e.target.value,
+                );
+                setV({
+                  ...v,
+                  executor: e.target.value === "cody" ? "cody" : "codex",
+                  engine_ref: engine
+                    ? { id: engine.id, revision: engine.revision }
+                    : null,
+                  model_ref: e.target.value === "cody" ? v.model_ref : null,
+                });
+              }}
             >
-              <select
-                value={v.model_ref?.id || ""}
-                onChange={(e) => {
-                  const c = models.find((c: Obj) => c.id === e.target.value);
-                  set(
-                    "model_ref",
-                    c ? { id: c.id, revision: c.revision } : null,
-                  );
-                }}
-              >
-                <option value="">尚未选择模型</option>
-                {models.map((c: Obj) => (
-                  <option key={c.id} value={c.id}>
+              <option value="codex">本机 Codex CLI · 默认登录</option>
+              {connections
+                .filter((c: Obj) => c.kind === "engine")
+                .map((c: Obj) => (
+                  <option key={c.id} value={"engine:" + c.id}>
                     {c.name}
                   </option>
                 ))}
-              </select>
-            </Field>
+              <option value="cody">Cody SDK · 使用模型 API Key</option>
+            </select>
+          </Field>
+          {v.executor === "codex" && (
+            <>
+              <div className="callout">
+                复用 Codex CLI 的登录和模型配置，不需要填写 API Key。
+                {codex?.logged_in
+                  ? "已检测到默认 CLI 登录。"
+                  : "请先完成 CLI 登录，或在运行引擎中指定已登录的 Codex 位置。"}
+              </div>
+              <Field
+                label="Codex 执行权限"
+                hint="后台不弹交互确认；超出所选权限的操作会失败，不会自动扩大权限。"
+              >
+                <select
+                  value={v.codex_sandbox || "read-only"}
+                  onChange={(e) => set("codex_sandbox", e.target.value)}
+                >
+                  <option value="read-only">只读 · 阅读、检查与生成报告</option>
+                  <option value="workspace-write">
+                    工作目录可写 · 允许修改该目录中的文件
+                  </option>
+                </select>
+              </Field>
+            </>
+          )}
+          <div className="form-grid">
+            {v.executor === "cody" && (
+              <Field
+                label="模型服务"
+                hint={
+                  models.length
+                    ? ""
+                    : "先在“工作区与引擎”添加模型，也可先保存停用的任务。"
+                }
+              >
+                <select
+                  value={v.model_ref?.id || ""}
+                  onChange={(e) => {
+                    const c = models.find((c: Obj) => c.id === e.target.value);
+                    set(
+                      "model_ref",
+                      c ? { id: c.id, revision: c.revision } : null,
+                    );
+                  }}
+                >
+                  <option value="">尚未选择模型</option>
+                  {models.map((c: Obj) => (
+                    <option key={c.id} value={c.id}>
+                      {c.name}
+                    </option>
+                  ))}
+                </select>
+              </Field>
+            )}
             <Field
-              label="Agent 运行环境"
-              hint="工具同时受 Skill 和环境限制；在环境中勾选工具，不会扩大 Skill 的工具范围。"
+              label="工作区"
+              hint={
+                v.executor === "codex"
+                  ? "使用所选工作目录与 Codex 位置；工具、MCP 和文件访问由 Codex 自身配置及沙箱管理。SDK 工具勾选不适用于 Codex。"
+                  : "工具同时受 Skill 和环境限制；在环境中勾选工具，不会扩大 Skill 的工具范围。"
+              }
             >
               <select
                 value={v.environment_ref?.id || ""}
@@ -1360,7 +1538,7 @@ function TaskEditor({
                   );
                 }}
               >
-                <option value="">本机默认环境</option>
+                <option value="">本机默认工作区</option>
                 {environments.map((c: Obj) => (
                   <option key={c.id} value={c.id}>
                     {c.name}
@@ -1478,7 +1656,10 @@ function TaskEditor({
             <select value={target} onChange={(e) => setTarget(e.target.value)}>
               <option value="">仅保存报告</option>
               {connections
-                .filter((c: Obj) => !["model", "environment"].includes(c.kind))
+                .filter(
+                  (c: Obj) =>
+                    !["model", "environment", "engine"].includes(c.kind),
+                )
                 .map((c: Obj) => (
                   <option key={c.id} value={c.id}>
                     {c.name} · {kinds[c.kind]}
@@ -1619,7 +1800,7 @@ function SkillEditor({ value, saving, onSave, onClose }: any) {
           />
         </Field>
         <details>
-          <summary>工具范围与附加文件</summary>
+          <summary>Cody SDK 工具范围与附加文件</summary>
           <p className="muted">
             不勾选时使用运行环境授予的工具；勾选后进一步缩小范围。
           </p>
@@ -1693,7 +1874,7 @@ function SkillEditor({ value, saving, onSave, onClose }: any) {
   );
 }
 
-function ConnectionList({ values, onEdit, empty, onTest }: any) {
+function ConnectionList({ values, onEdit, empty, onTest, onCheck }: any) {
   return (
     <div className="connection-list">
       {values.map((c: Obj) => (
@@ -1719,6 +1900,7 @@ function ConnectionList({ values, onEdit, empty, onTest }: any) {
             </small>
           </div>
           <div className="row-actions">
+            {onCheck && <button onClick={() => onCheck(c)}>检查引擎</button>}
             {onTest && ["feishu_app", "feishu_webhook"].includes(c.kind) && (
               <button onClick={() => onTest(c)}>发送测试卡片</button>
             )}
@@ -1777,7 +1959,9 @@ function ConnectionEditor({ value, settings, saving, onClose, onSave }: any) {
                 ? "我的模型服务"
                 : kind === "environment"
                   ? "本机业务工具环境"
-                  : "飞书测试群"
+                  : kind === "engine"
+                    ? "我的本机 Codex"
+                    : "飞书测试群"
             }
             required
           />
@@ -1832,6 +2016,43 @@ function ConnectionEditor({ value, settings, saving, onClose, onSave }: any) {
                 required={!value.id}
                 value={c.api_key || ""}
                 onChange={(e) => set("api_key", e.target.value)}
+              />
+            </Field>
+          </>
+        )}
+        {kind === "engine" && (
+          <>
+            <div className="callout">
+              运行引擎与工作区分开配置。这里只指定当前服务机器上的
+              Codex；登录凭据由 CLI 管理，不上传或复制到平台。
+            </div>
+            <Field
+              label="Codex 程序路径"
+              hint="留空从服务进程 PATH 查找 codex；也可填写可执行文件的绝对路径，不要填写整条命令。"
+            >
+              <input
+                value={c.codex_binary || ""}
+                placeholder="codex"
+                onChange={(e) => set("codex_binary", e.target.value)}
+              />
+            </Field>
+            <Field
+              label="Codex 登录目录（可选）"
+              hint="对应 CODEX_HOME；留空沿用服务账号已有配置。这里填目录路径，不填写 Token。"
+            >
+              <input
+                value={c.codex_home || ""}
+                placeholder="~/.codex"
+                onChange={(e) => set("codex_home", e.target.value)}
+              />
+            </Field>
+            <Field
+              label="Codex Profile（可选）"
+              hint="使用 CLI 已配置的 Profile；模型与 MCP 使用该配置，留空沿用默认值。"
+            >
+              <input
+                value={c.codex_profile || ""}
+                onChange={(e) => set("codex_profile", e.target.value)}
               />
             </Field>
           </>
@@ -1908,7 +2129,10 @@ function ConnectionEditor({ value, settings, saving, onClose, onSave }: any) {
                 onChange={(e) => set("workdir", e.target.value)}
               />
             </Field>
-            <Field label="附加可访问目录（每行一个）">
+            <Field
+              label="附加可访问目录（Cody SDK，每行一个）"
+              hint="Codex 的文件访问规则由 CLI 自身配置与所选沙箱管理。"
+            >
               <textarea
                 rows={3}
                 value={(c.allowed_roots || []).join("\n")}
@@ -1920,7 +2144,7 @@ function ConnectionEditor({ value, settings, saving, onClose, onSave }: any) {
                 }
               />
             </Field>
-            <span className="field-label">允许的工具</span>
+            <span className="field-label">Cody SDK 允许的工具</span>
             <div className="tool-checks">
               {Object.entries(toolNames).map(([key, label]) => (
                 <label key={key}>

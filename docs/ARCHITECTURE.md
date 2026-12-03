@@ -4,7 +4,7 @@
 
 ## 1. 业务架构
 
-用户编写可复用 Skill，使用者为每个任务选择 Skill、描述目标、选择运行环境、配置时间和通知。Agent 按 Skill 选择工具、获取证据、处理问题并形成结果。
+用户编写可复用 Skill，使用者为每个任务选择 Skill、描述目标、分别选择工作区和运行引擎、配置时间和通知。Agent 按 Skill 选择工具、获取证据、处理问题并形成结果。
 
 取数方法、查询口径、业务判断、异常处理与业务动作写在 Skill；平台处理何时唤醒、允许用什么工具、怎样保留记录和发送配置的结果通知。
 
@@ -32,7 +32,7 @@ flowchart LR
 | 后端 | Python 3.12、FastAPI、Pydantic 2 | 直接适配 Python Agent SDK，校验管理与执行协议 |
 | 前端 | React 18、TypeScript、Vite | Skill、任务、环境、报告与通知管理 |
 | 本地存储 | SQLite WAL、短事务、专用数据库线程 | 首版单实例，无外部数据库要求 |
-| Agent | 官方发布的 Cody SDK | 只通过公开接口配置模型、Skill 目录、工具和预算 |
+| Agent | 本机 Codex CLI / 公开 Cody SDK | Codex 复用 CLI 登录；SDK 通过 API 模型和工具循环执行 |
 | 执行隔离 | 每 Run 独立子进程、进程组、整体时间上限 | 可取消与清理；可信管理员代码，不承诺强多租户沙箱 |
 | 工具接入 | Agent 原生工具、宿主 CLI、Skill 脚本、可选 MCP | Agent 在运行中按需调用；平台不预取业务数据 |
 | 凭据 | 服务端加密连接配置、独立主密钥 | 模型、环境与通知凭据不写入 Skill 或普通日志 |
@@ -46,7 +46,7 @@ Python 的主要收益是 Agent SDK 和脚本的集成路径较短。控制层�
 flowchart TB
     UI["工作台 / 管理 API"] --> CAT["Skill 与不可变版本"]
     UI --> TASK["任务与计划"]
-    UI --> ENV["模型、工具环境与通知目标"]
+    UI --> ENV["工作区、运行引擎、模型与通知目标"]
     TASK --> ADMIT["触发接纳：幂等、互斥与容量"]
     CLOCK["定时扫描 / Webhook"] --> ADMIT
     ADMIT --> Q["持久化 Run"]
@@ -81,7 +81,7 @@ flowchart TB
         D --> DB
     end
     E --> CHILD["每 Run 的 Agent 子进程"]
-    CHILD --> MODEL["模型服务"]
+    CHILD --> MODEL["Codex 本机登录 / API 模型服务"]
     CHILD --> TOOLS["CLI、脚本、文件或 MCP"]
     D --> TARGET["飞书或结果 Webhook"]
 ```
@@ -97,7 +97,7 @@ flowchart LR
     APP --> DATA["持久化数据与不可变 Skill"]
     KEY["独立主密钥"] --> APP
     APP --> CHILD["本机 Agent 执行进程"]
-    CHILD --> M["模型 API"]
+    CHILD --> M["CLI 已有登录 / 模型 API"]
     CHILD --> LOCAL["已安装工具与已有业务认证"]
     APP --> F["结果通知目标"]
 ```

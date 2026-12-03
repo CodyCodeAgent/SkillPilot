@@ -104,7 +104,7 @@ subprocess.run(
     [
         str(args.python),
         "-c",
-        "from pathlib import Path; import codyautomation; from cody.sdk import Cody; assert '/site-packages/' in str(Path(codyautomation.__file__)); print('Installed SDK and application import passed')",
+        "from pathlib import Path; import codyautomation; from codyautomation.codex_cli import output_schema; assert '/site-packages/' in str(Path(codyautomation.__file__)); assert output_schema()['type']=='object'; print('Installed application and Codex adapter import passed')",
     ],
     check=True,
     cwd=data.parent,
@@ -121,7 +121,7 @@ subprocess.run(
                 "service restart",
                 "offline backup",
                 "pip check",
-                "installed SDK import",
+                "installed Codex adapter import",
             ],
             "model_calls": 0,
             "external_messages": 0,

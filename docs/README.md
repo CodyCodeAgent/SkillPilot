@@ -2,7 +2,7 @@
 
 更新：2026-12-03。状态：首版施工中，按用户纠正后的 Agent / Skill 执行模型实现。
 
-产品定义：配置一个 Skill、一段任务要求、运行环境、触发时间和通知目标，由 Agent 按 Skill 自行调用工具完成工作。
+产品定义：配置一个 Skill、一段任务要求、工作区、运行引擎、触发时间和通知目标，由 Agent 按 Skill 自行调用工具完成工作。
 
 用户明确的边界是：“根据 skill 去运行，agent 本身去运行 skill，然后取数。” 因此业务取数、判断和处理属于 Skill 与 Agent；平台不建设数据源中心，不预取业务数据，不提供业务步骤编辑器。
 
@@ -14,8 +14,8 @@
 | [安装交付与验收](DELIVERY_AND_ACCEPTANCE.md) | 安装、配置、测试、部署与验收 |
 | [校验与实现状态](DESIGN_CHECKS.md) | 文档和功能证据的边界 |
 
-首版使用 Python 3.12、FastAPI、React/TypeScript 和 SQLite。Cody 通过公开 SDK 提供 Agent 执行能力，新项目独立拥有调度、任务、运行和通知数据。仓库按已确认的私有设置交付。
+首版使用 Python 3.12、FastAPI、React/TypeScript 和 SQLite。Codex CLI 复用本机登录，Cody SDK 适配 API 模型，两者提供可选择的 Agent 执行能力，新项目独立拥有调度、任务、运行和通知数据。仓库按已确认的私有设置交付。
 
-启动页面、编写 Skill 和保存停用任务不需要模型 Key；实际 Agent 运行需要模型服务。业务系统权限由所用 CLI、脚本或 MCP 的运行环境提供，模型 Key 不代替这些权限。
+启动页面、编写 Skill 和保存停用任务不需要模型 Key；实际 Agent 运行可选择已登录的 Codex CLI，或配置 API 模型的 Cody SDK。业务系统权限由所用 CLI、脚本或 MCP 的运行环境提供，模型 Key 不代替这些权限。
 
 早期设计中的“平台预取数据源快照”和生成稿中的“数据步骤编辑器”已撤回。实际实现与本基线同步修订；原设计保留在本地 Git 初始提交中。

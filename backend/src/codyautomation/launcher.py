@@ -26,8 +26,10 @@ def main():
     sys.stdin = io.StringIO(payload.decode())
     if sys.argv[1] == "--ai":
         runpy.run_module("codyautomation.ai_runner", run_name="__main__")
+    elif sys.argv[1] == "--codex":
+        runpy.run_module("codyautomation.codex_runner", run_name="__main__")
     else:
-        runpy.run_path(sys.argv[1], run_name="__main__")
+        raise RuntimeError("未知 Agent 执行入口")
 
 
 if __name__ == "__main__":

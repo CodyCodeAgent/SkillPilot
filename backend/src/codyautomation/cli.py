@@ -14,6 +14,7 @@ import tarfile
 import tempfile
 from pathlib import Path
 
+from .codex_cli import probe
 from .config import InstanceLock, Settings
 from .runtime import Runtime
 
@@ -61,6 +62,7 @@ def doctor(settings: Settings):
         "platform": platform.platform(),
         "sqlite": sqlite3.sqlite_version,
         "agent_sdk": sdk,
+        "codex": probe(settings.codex_binary),
         "data_directory": str(settings.data_dir),
         "data_exists": (settings.data_dir / "platform.sqlite3").exists(),
         "master_key_exists": settings.key_path.exists(),

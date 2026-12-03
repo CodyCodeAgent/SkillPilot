@@ -4,6 +4,7 @@ import asyncio
 import importlib.util
 import json
 import logging
+import time
 from pathlib import Path
 
 from .automations import Automations
@@ -43,6 +44,20 @@ class Runtime:
         self.executor = ProcessExecutor(self.store, settings.data_dir / "work")
         self.loops = []
         self.started = False
+        self._codex_probe = None
+        self._codex_checked_at = 0
+
+    async def codex_status(self, refresh=False, config=None):
+        from .codex_cli import probe
+
+        if config is not None:
+            return await asyncio.to_thread(
+                probe, config.get("codex_binary") or self.settings.codex_binary, config
+            )
+        if refresh or self._codex_probe is None or time.monotonic() - self._codex_checked_at > 30:
+            self._codex_probe = await asyncio.to_thread(probe, self.settings.codex_binary)
+            self._codex_checked_at = time.monotonic()
+        return self._codex_probe
 
     async def start(self, workers=True):
         self.lock = InstanceLock(self.settings.data_dir)
@@ -149,14 +164,24 @@ class Runtime:
 
     async def run_one(self, run):
         value, context = json.loads(run["definition_json"]), json.loads(run["context_json"])
-        if not importlib.util.find_spec("cody"):
+        backend = value.get("executor", "cody")
+        if backend == "cody" and not importlib.util.find_spec("cody"):
             raise Problem("EXECUTOR_UNAVAILABLE", "尚未安装 Agent 执行器，请安装 ai 扩展")
         async with asyncio.timeout(value["timeout_seconds"]):
             skill = await self.catalog.get(value["skill_name"], value["skill_version"])
             await self.catalog.verify(skill)
-            ref = value["model_ref"]
-            model = await self.vault.get(ref["id"], ref["revision"], reveal=True)
             environment = await self.environment(value)
+            model = {}
+            if backend == "cody":
+                ref = value["model_ref"]
+                model = (await self.vault.get(ref["id"], ref["revision"], reveal=True))["config"]
+            else:
+                if value.get("engine_ref"):
+                    ref = value["engine_ref"]
+                    engine = await self.vault.get(ref["id"], ref["revision"], reveal=True)
+                    environment.update(engine["config"])
+                environment["codex_binary"] = environment.get("codex_binary") or self.settings.codex_binary
+                environment["codex_sandbox"] = value.get("codex_sandbox", "read-only")
             await self.store.write(
                 lambda db: event(
                     db,
@@ -166,10 +191,13 @@ class Runtime:
                         "skill": value["skill_name"],
                         "version": value["skill_version"],
                         "workdir": environment["workdir"],
+                        "executor": backend,
                     },
                 )
             )
-            result, execution = await self.executor.execute(run, skill, context, model["config"], environment)
+            result, execution = await self.executor.execute(
+                run, skill, context, model, environment, backend=backend
+            )
             safe_execution = json.loads(await self.vault.redact(dump(execution)))
             context["execution"] = safe_execution
             for tool in safe_execution.get("tools", []):

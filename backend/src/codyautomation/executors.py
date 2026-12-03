@@ -46,12 +46,14 @@ class ProcessExecutor:
     def __init__(self, store: Store, work_root: Path):
         self.store, self.work_root = store, work_root
 
-    async def execute(self, run: dict, skill: dict, context: dict, model: dict, environment: dict):
+    async def execute(
+        self, run: dict, skill: dict, context: dict, model: dict, environment: dict, backend="cody"
+    ):
         run_id = run["id"]
         folder = self.work_root / run_id
         folder.mkdir(parents=True, exist_ok=False, mode=0o700)
         manifest = skill["manifest"]
-        entry = "--ai"
+        entry = "--codex" if backend == "codex" else "--ai"
         envelope = {
             "context": context,
             "manifest": manifest,
@@ -67,6 +69,20 @@ class ProcessExecutor:
         proc = None
         readers = []
         try:
+            inherited = {}
+            if backend == "codex":
+                inherited = {
+                    k: os.environ[k]
+                    for k in (
+                        "CODEX_HOME",
+                        "CODEX_CA_CERTIFICATE",
+                        "HTTPS_PROXY",
+                        "HTTP_PROXY",
+                        "ALL_PROXY",
+                        "NO_PROXY",
+                    )
+                    if k in os.environ
+                }
             proc = await asyncio.create_subprocess_exec(
                 sys.executable,
                 "-I",
@@ -93,6 +109,7 @@ class ProcessExecutor:
                         )
                         if k in os.environ
                     },
+                    **inherited,
                     **environment.get("env", {}),
                     "PYTHONUNBUFFERED": "1",
                     "PYTHONDONTWRITEBYTECODE": "1",
@@ -112,7 +129,7 @@ class ProcessExecutor:
             if not await self.store.write(register):
                 raise Problem("CANCELLED", "运行已取消")
             readers = [
-                asyncio.create_task(bounded_read(proc.stdout, 512 * 1024, True)),
+                asyncio.create_task(bounded_read(proc.stdout, 1024 * 1024, True)),
                 asyncio.create_task(bounded_read(proc.stderr, 32 * 1024, False)),
             ]
             proc.stdin.write(payload)
@@ -129,6 +146,8 @@ class ProcessExecutor:
                 raise error
             try:
                 value = json.loads(output)
+                if value.get("error"):
+                    raise Problem(value["error"]["code"], value["error"]["message"])
                 execution = value["execution"]
                 value = value["skill_result"]
                 result = SkillResult.model_validate(value)
