@@ -1,0 +1,487 @@
+from __future__ import annotations
+
+import hmac
+import importlib.metadata
+import json
+import logging
+import secrets
+import time
+from contextlib import asynccontextmanager
+from pathlib import Path
+from urllib.parse import urlsplit
+
+from fastapi import FastAPI, Header, Request
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import FileResponse, JSONResponse, Response
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel, ConfigDict, Field
+
+from . import __version__
+from .config import Settings
+from .domain import ConnectionInput, Problem, RunRequest, SkillPublish, TaskDefinition, TaskUpdate
+from .runtime import DEFAULT_TOOLS, Runtime
+from .security import digest
+from .store import audit, new_id
+
+API = "/api/v1"
+
+
+class Payload(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+
+class Login(Payload):
+    username: str = Field(max_length=120)
+    password: str = Field(max_length=256)
+
+
+class Password(Payload):
+    password: str = Field(min_length=12, max_length=256)
+
+
+class Retry(Payload):
+    confirmed_not_received: bool = False
+    reason: str = Field(default="", max_length=500)
+
+
+class TestConnection(Payload):
+    send: bool = False
+
+
+class BodyLimit:
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http":
+            return await self.app(scope, receive, send)
+        chunks, size = [], 0
+        while True:
+            message = await receive()
+            if message["type"] == "http.disconnect":
+                return
+            chunk = message.get("body", b"")
+            size += len(chunk)
+            if size > 1024 * 1024:
+                response = JSONResponse(
+                    {"error": {"code": "BODY_TOO_LARGE", "message": "请求体超过 1 MiB"}}, 413
+                )
+                return await response(scope, receive, send)
+            chunks.append(chunk)
+            if not message.get("more_body", False):
+                break
+        delivered = False
+
+        async def replay():
+            nonlocal delivered
+            if not delivered:
+                delivered = True
+                return {"type": "http.request", "body": b"".join(chunks), "more_body": False}
+            return await receive()
+
+        return await self.app(scope, replay, send)
+
+
+def public_skill(value):
+    return {k: v for k, v in value.items() if k != "package_path"}
+
+
+def validate_connection(value: ConnectionInput, creating: bool):
+    c, kind = value.config, value.kind
+    required = {
+        "model": ("model", "api_key"),
+        "feishu_app": ("app_id", "app_secret", "chat_id"),
+        "feishu_webhook": ("url",),
+        "http": ("url",),
+        "environment": ("workdir",),
+    }[kind]
+    if creating and any(not c.get(key) for key in required):
+        raise Problem("CONNECTION_INCOMPLETE", "连接配置缺少必填项：" + "、".join(required))
+    for key in ("url", "base_url"):
+        if c.get(key):
+            parts = urlsplit(c[key])
+            if (
+                parts.scheme not in {"http", "https"}
+                or not parts.hostname
+                or parts.username
+                or parts.password
+            ):
+                raise Problem("INVALID_URL", "地址需为不含账号密码的 HTTP(S) URL")
+    if kind == "environment":
+        if c.get("allowed_tools") is not None and set(c["allowed_tools"]) - set(
+            DEFAULT_TOOLS + ["mcp_call", "mcp_list_tools"]
+        ):
+            raise Problem("INVALID_TOOLS", "运行环境包含首版未支持的工具")
+        if c.get("workdir") and not Path(c["workdir"]).expanduser().is_dir():
+            raise Problem("WORKSPACE_UNAVAILABLE", "工作目录不存在")
+    if kind == "http" and c.get("method", "POST") not in {"POST", "PUT"}:
+        raise Problem("INVALID_METHOD", "结果 Webhook 仅支持 POST 或 PUT")
+
+
+def create_app(settings: Settings | None = None, workers=True):
+    settings = settings or Settings.from_env()
+    runtime = Runtime(settings)
+
+    @asynccontextmanager
+    async def lifespan(app):
+        await runtime.start(workers=workers)
+        app.state.runtime = runtime
+        try:
+            yield
+        finally:
+            await runtime.close()
+
+    app = FastAPI(
+        title="CodyAutomation",
+        version=__version__,
+        lifespan=lifespan,
+        docs_url=None,
+        redoc_url=None,
+        openapi_url=None,
+    )
+    app.state.runtime = runtime
+    login_limits = {}
+
+    @app.exception_handler(Problem)
+    async def problem(request, error):
+        return JSONResponse(
+            {"error": {"code": error.code, "message": error.message}, "request_id": request.state.request_id},
+            status_code=error.status,
+        )
+
+    @app.exception_handler(RequestValidationError)
+    async def invalid(request, error):
+        details = [{"field": ".".join(map(str, e["loc"])), "message": e["msg"]} for e in error.errors()]
+        return JSONResponse(
+            {
+                "error": {"code": "INVALID_REQUEST", "message": "请求参数无效", "details": details},
+                "request_id": request.state.request_id,
+            },
+            status_code=422,
+        )
+
+    @app.exception_handler(Exception)
+    async def internal(request, error):
+        logging.getLogger(__name__).error(
+            "request %s failed: %s", request.state.request_id, type(error).__name__
+        )
+        return JSONResponse(
+            {
+                "error": {"code": "INTERNAL_ERROR", "message": "服务内部错误，请查看诊断记录"},
+                "request_id": request.state.request_id,
+            },
+            status_code=500,
+        )
+
+    @app.middleware("http")
+    async def authentication(request, call_next):
+        request.state.request_id = new_id("req")
+        path = request.url.path
+        hook = path.startswith(API + "/hooks/") and len(path.removeprefix(API + "/hooks/").split("/")) == 1
+        public = path in {API + "/auth/login", API + "/health/live", API + "/health/ready"} or hook
+        if path.startswith(API + "/") and not public:
+            session = await runtime.auth.session(request.cookies.get("automation_session"))
+            if not session:
+                return JSONResponse(
+                    {"error": {"code": "LOGIN_REQUIRED", "message": "请先登录"}}, status_code=401
+                )
+            request.state.session = session
+            if request.method not in {"GET", "HEAD", "OPTIONS"}:
+                if not hmac.compare_digest(request.headers.get("X-CSRF-Token", ""), session["csrf"]):
+                    return JSONResponse(
+                        {"error": {"code": "CSRF_FAILED", "message": "页面会话失效，请刷新后重试"}},
+                        status_code=403,
+                    )
+                if session["must_change"] and path not in {API + "/auth/password", API + "/auth/logout"}:
+                    return JSONResponse(
+                        {
+                            "error": {
+                                "code": "PASSWORD_CHANGE_REQUIRED",
+                                "message": "请先设置自己的管理员密码",
+                            }
+                        },
+                        status_code=403,
+                    )
+        response = await call_next(request)
+        response.headers["X-Request-ID"] = request.state.request_id
+        response.headers["X-Content-Type-Options"] = "nosniff"
+        response.headers["Referrer-Policy"] = "same-origin"
+        response.headers["Content-Security-Policy"] = (
+            "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'"
+        )
+        if path.startswith(API + "/"):
+            response.headers["Cache-Control"] = "no-store"
+        return response
+
+    @app.post(API + "/auth/login")
+    async def login(value: Login, request: Request):
+        client = request.client.host if request.client else "local"
+        cutoff = time.monotonic() - 60
+        attempts = [stamp for stamp in login_limits.get(client, []) if stamp > cutoff]
+        if len(attempts) >= 6:
+            raise Problem("LOGIN_RATE_LIMIT", "登录尝试过于频繁，请一分钟后重试", 429)
+        attempts.append(time.monotonic())
+        login_limits[client] = attempts
+        token, csrf, must_change = await runtime.auth.login(value.username, value.password)
+        login_limits.pop(client, None)
+        response = JSONResponse({"csrf_token": csrf, "must_change_password": must_change})
+        response.set_cookie(
+            "automation_session",
+            token,
+            httponly=True,
+            samesite="strict",
+            secure=settings.cookie_secure,
+            max_age=settings.session_seconds,
+        )
+        return response
+
+    @app.get(API + "/auth/session")
+    async def session(request: Request):
+        return {
+            "csrf_token": request.state.session["csrf"],
+            "must_change_password": bool(request.state.session["must_change"]),
+        }
+
+    @app.post(API + "/auth/password")
+    async def password(value: Password, request: Request):
+        await runtime.auth.change_password(value.password, request.state.session["token_hash"])
+        return {"changed": True}
+
+    @app.post(API + "/auth/logout")
+    async def logout(request: Request):
+        await runtime.store.write(
+            lambda db: db.execute(
+                "DELETE FROM auth_sessions WHERE token_hash=?", (request.state.session["token_hash"],)
+            )
+        )
+        response = JSONResponse({"logged_out": True})
+        response.delete_cookie("automation_session")
+        return response
+
+    @app.get(API + "/health/live")
+    async def live():
+        return {"alive": True}
+
+    @app.get(API + "/health/ready")
+    async def ready():
+        health = runtime.health()
+        return JSONResponse({"ready": health["ready"]}, status_code=200 if health["ready"] else 503)
+
+    @app.get(API + "/skills")
+    async def skills():
+        return {"items": await runtime.catalog.list()}
+
+    @app.post(API + "/skills/{name}/versions", status_code=201)
+    async def publish(name: str, value: SkillPublish):
+        if name != value.manifest.name:
+            raise Problem("NAME_MISMATCH", "路径名称与 Skill 名称不一致")
+        return public_skill(await runtime.catalog.publish(value))
+
+    @app.get(API + "/skills/{name}/versions")
+    async def versions(name: str):
+        rows = await runtime.store.read(
+            lambda db: db.execute(
+                "SELECT version_id,created_at FROM skill_versions WHERE skill_name=? ORDER BY created_at DESC",
+                (name,),
+            ).fetchall()
+        )
+        return {"items": [dict(r) for r in rows]}
+
+    @app.get(API + "/skills/{name}/versions/{version}")
+    async def skill(name: str, version: str):
+        return public_skill(await runtime.catalog.get(name, version, include_files=True))
+
+    @app.get(API + "/automations")
+    async def tasks():
+        return {"items": await runtime.tasks.list()}
+
+    @app.post(API + "/automations", status_code=201)
+    async def new_task(value: TaskDefinition):
+        return await runtime.tasks.save(value)
+
+    @app.get(API + "/automations/{task_id}")
+    async def task(task_id: str):
+        return await runtime.tasks.get(task_id)
+
+    @app.put(API + "/automations/{task_id}")
+    async def update_task(task_id: str, value: TaskUpdate):
+        definition = TaskDefinition.model_validate(value.model_dump(exclude={"expected_revision"}))
+        return await runtime.tasks.save(definition, task_id, value.expected_revision)
+
+    @app.delete(API + "/automations/{task_id}")
+    async def delete_task(task_id: str):
+        await runtime.tasks.delete(task_id)
+        return {"deleted": True}
+
+    @app.post(API + "/automations/{task_id}/runs", status_code=202)
+    async def run(task_id: str, value: RunRequest, idempotency_key: str = Header(default="")):
+        return await runtime.tasks.admit(task_id, value, idempotency_key)
+
+    @app.post(API + "/automations/{task_id}/webhook-token")
+    async def rotate_token(task_id: str):
+        await runtime.tasks.get(task_id)
+        token = secrets.token_urlsafe(32)
+
+        def save(db):
+            db.execute("UPDATE automations SET webhook_hash=? WHERE id=?", (digest(token), task_id))
+            audit(db, "webhook.rotated", task_id)
+
+        await runtime.store.write(save)
+        return {"token": token, "path": API + "/hooks/" + task_id}
+
+    @app.post(API + "/hooks/{task_id}", status_code=202)
+    async def hook(
+        task_id: str,
+        request: Request,
+        value: dict,
+        authorization: str = Header(default=""),
+        idempotency_key: str = Header(default=""),
+    ):
+        row = await runtime.store.read(
+            lambda db: db.execute(
+                "SELECT webhook_hash FROM automations WHERE id=? AND deleted_at IS NULL", (task_id,)
+            ).fetchone()
+        )
+        supplied = authorization.removeprefix("Bearer ") if authorization.startswith("Bearer ") else ""
+        if not row or not row[0] or not hmac.compare_digest(row[0], digest(supplied)):
+            raise Problem("INVALID_WEBHOOK_TOKEN", "Webhook 认证失败", 401)
+        task_value = await runtime.tasks.get(task_id)
+        if task_value["definition"]["trigger"]["kind"] != "webhook":
+            raise Problem("TRIGGER_MISMATCH", "该任务没有配置 Webhook 触发", 409)
+        return await runtime.tasks.admit(
+            task_id, RunRequest(mode="execute", event=value), idempotency_key, "webhook"
+        )
+
+    @app.get(API + "/runs")
+    async def runs(task_id: str | None = None, limit: int = 50, cursor: int = 0):
+        if not 1 <= limit <= 100 or cursor < 0:
+            raise Problem("INVALID_PAGE", "分页参数无效")
+
+        def fetch(db):
+            rows = db.execute(
+                "SELECT id,automation_id,mode,status,created_at,started_at,finished_at,error FROM runs "
+                "WHERE (? IS NULL OR automation_id=?) ORDER BY created_at DESC,id DESC LIMIT ? OFFSET ?",
+                (task_id, task_id, limit + 1, cursor),
+            ).fetchall()
+            return {
+                "items": [dict(row) for row in rows[:limit]],
+                "next_cursor": cursor + limit if len(rows) > limit else None,
+            }
+
+        return await runtime.store.read(fetch)
+
+    @app.get(API + "/runs/{run_id}")
+    async def run_detail(run_id: str):
+        return await runtime.tasks.get_run(run_id)
+
+    @app.get(API + "/runs/{run_id}/events")
+    async def events(run_id: str, after: int = 0):
+        await runtime.tasks.get_run(run_id)
+        rows = await runtime.store.read(
+            lambda db: db.execute(
+                "SELECT sequence,event_type,payload,created_at FROM run_events "
+                "WHERE run_id=? AND sequence>? ORDER BY sequence LIMIT 200",
+                (run_id, after),
+            ).fetchall()
+        )
+        return {"items": [{**dict(row), "payload": json.loads(row["payload"])} for row in rows]}
+
+    @app.post(API + "/runs/{run_id}/cancel")
+    async def cancel(run_id: str):
+        return await runtime.tasks.cancel(run_id)
+
+    @app.get(API + "/runs/{run_id}/artifacts/{artifact_id}/download")
+    async def download(run_id: str, artifact_id: str):
+        row = await runtime.store.read(
+            lambda db: db.execute(
+                "SELECT * FROM artifacts WHERE id=? AND run_id=?", (artifact_id, run_id)
+            ).fetchone()
+        )
+        if not row:
+            raise Problem("NOT_FOUND", "产物不存在或不属于该运行", 404)
+        return Response(
+            row["content"],
+            media_type=row["mime_type"],
+            headers={"Content-Disposition": 'attachment; filename="report.md"'},
+        )
+
+    @app.get(API + "/connections")
+    async def connections():
+        return {"items": await runtime.vault.list()}
+
+    @app.post(API + "/connections", status_code=201)
+    async def new_connection(value: ConnectionInput):
+        validate_connection(value, True)
+        return await runtime.vault.save(value)
+
+    @app.get(API + "/connections/{connection_id}")
+    async def connection(connection_id: str):
+        return await runtime.vault.get(connection_id)
+
+    @app.put(API + "/connections/{connection_id}")
+    async def edit_connection(connection_id: str, value: ConnectionInput):
+        validate_connection(value, False)
+        return await runtime.vault.save(value, connection_id)
+
+    @app.post(API + "/connections/{connection_id}/test")
+    async def test_connection(connection_id: str, value: TestConnection):
+        target = await runtime.vault.get(connection_id, reveal=True)
+        if not value.send:
+            return {"status": "configured", "message": "配置可读取；尚未向外部发送请求"}
+        if target["kind"] not in {"feishu_app", "feishu_webhook"}:
+            raise Problem("TEST_NOT_SUPPORTED", "此入口仅支持向已配置飞书目标发送测试卡片")
+        outcome = await runtime.delivery.send_target(
+            target,
+            {
+                "title": "CodyAutomation 联调测试",
+                "body": "这是一张由工作台显式触发的测试卡片。",
+                "warnings": [],
+                "run_id": "connection-test",
+            },
+            new_id("test"),
+        )
+        await runtime.store.write(
+            lambda db: audit(
+                db, "connection.test_sent", connection_id, {"status": outcome[0], "receipt": outcome[1]}
+            )
+        )
+        return {"status": outcome[0], "receipt": outcome[1], "message": outcome[2]}
+
+    @app.get(API + "/deliveries")
+    async def deliveries(run_id: str | None = None):
+        rows = await runtime.store.read(
+            lambda db: db.execute(
+                "SELECT id,run_id,target_id,status,attempts,receipt,error,created_at "
+                "FROM outbox WHERE (? IS NULL OR run_id=?) ORDER BY created_at DESC LIMIT 100",
+                (run_id, run_id),
+            ).fetchall()
+        )
+        return {"items": [dict(row) for row in rows]}
+
+    @app.post(API + "/deliveries/{delivery_id}/retry")
+    async def retry(delivery_id: str, value: Retry):
+        return await runtime.delivery.retry(delivery_id, value.confirmed_not_received, value.reason)
+
+    @app.get(API + "/settings")
+    async def settings_view():
+        return {
+            "version": __version__,
+            "runtime": runtime.health(),
+            "default_tools": DEFAULT_TOOLS,
+            "default_workspace": str(settings.data_dir / "workspace"),
+            "agent_version": importlib.metadata.version("cody-ai")
+            if runtime.health()["agent_installed"]
+            else None,
+        }
+
+    static = Path(__file__).parent / "static"
+    if static.exists():
+        if (static / "assets").exists():
+            app.mount("/assets", StaticFiles(directory=static / "assets"), name="assets")
+
+        @app.get("/")
+        async def index():
+            return FileResponse(static / "index.html", headers={"Cache-Control": "no-cache"})
+
+    app.add_middleware(BodyLimit)
+    return app

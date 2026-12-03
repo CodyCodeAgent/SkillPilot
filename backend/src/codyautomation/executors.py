@@ -1,0 +1,161 @@
+from __future__ import annotations
+
+import asyncio
+import json
+import os
+import shutil
+import signal
+import sys
+from pathlib import Path
+
+from .domain import Problem, SkillResult
+from .store import Store, dump
+
+
+def process_start(pid: int) -> str | None:
+    try:
+        return Path(f"/proc/{pid}/stat").read_text().rpartition(")")[2].split()[19]
+    except (OSError, IndexError):
+        return None
+
+
+def kill_owned_process(pid: int, started: str):
+    current = process_start(pid)
+    if current is None:
+        return
+    if current != started:
+        return
+    if os.getpgid(pid) != pid:
+        raise RuntimeError("发现无法确认归属的旧进程，请核对后再启动服务")
+    os.killpg(pid, signal.SIGKILL)
+
+
+async def bounded_read(pipe, limit: int, strict: bool):
+    chunks, length = [], 0
+    while chunk := await pipe.read(8192):
+        length += len(chunk)
+        if strict and length > limit:
+            raise Problem("OUTPUT_TOO_LARGE", "执行输出超过大小上限")
+        remaining = limit - sum(map(len, chunks))
+        if remaining > 0:
+            chunks.append(chunk[:remaining])
+    return b"".join(chunks)
+
+
+class ProcessExecutor:
+    def __init__(self, store: Store, work_root: Path):
+        self.store, self.work_root = store, work_root
+
+    async def execute(self, run: dict, skill: dict, context: dict, model: dict, environment: dict):
+        run_id = run["id"]
+        folder = self.work_root / run_id
+        folder.mkdir(parents=True, exist_ok=False, mode=0o700)
+        manifest = skill["manifest"]
+        entry = "--ai"
+        envelope = {
+            "context": context,
+            "manifest": manifest,
+            "skill_path": skill["package_path"],
+            "instructions": skill["instructions"],
+            "model": model,
+            "environment": environment,
+        }
+        payload = dump(envelope).encode()
+        if len(payload) > 1024 * 1024:
+            shutil.rmtree(folder)
+            raise Problem("INPUT_TOO_LARGE", "执行输入超过 1 MiB")
+        proc = None
+        readers = []
+        try:
+            proc = await asyncio.create_subprocess_exec(
+                sys.executable,
+                "-I",
+                "-m",
+                "codyautomation.launcher",
+                entry,
+                stdin=asyncio.subprocess.PIPE,
+                stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.PIPE,
+                cwd=folder,
+                start_new_session=True,
+                env={
+                    **{
+                        k: os.environ[k]
+                        for k in (
+                            "PATH",
+                            "HOME",
+                            "USER",
+                            "LANG",
+                            "KRB5CCNAME",
+                            "SSH_AUTH_SOCK",
+                            "SSL_CERT_FILE",
+                            "REQUESTS_CA_BUNDLE",
+                        )
+                        if k in os.environ
+                    },
+                    **environment.get("env", {}),
+                    "PYTHONUNBUFFERED": "1",
+                    "PYTHONDONTWRITEBYTECODE": "1",
+                    "CODYAUTOMATION_PARENT_PID": str(os.getpid()),
+                },
+            )
+            started = process_start(proc.pid)
+            if not started:
+                raise Problem("EXECUTOR_START_FAILED", "无法确认执行进程身份")
+
+            def register(db):
+                return db.execute(
+                    "UPDATE runs SET pid=?,pid_start=? WHERE id=? AND execution_token=? AND status='running'",
+                    (proc.pid, started, run_id, run["execution_token"]),
+                ).rowcount
+
+            if not await self.store.write(register):
+                raise Problem("CANCELLED", "运行已取消")
+            readers = [
+                asyncio.create_task(bounded_read(proc.stdout, 512 * 1024, True)),
+                asyncio.create_task(bounded_read(proc.stderr, 32 * 1024, False)),
+            ]
+            proc.stdin.write(payload)
+            await proc.stdin.drain()
+            proc.stdin.close()
+            output, stderr = await asyncio.gather(*readers)
+            await proc.wait()
+            if proc.returncode:
+                # Raw stderr may contain credentials. It stays private and is not returned or persisted.
+                error = Problem(
+                    "EXECUTION_FAILED", f"Agent 执行失败（退出码 {proc.returncode}），请检查模型与运行环境"
+                )
+                error.diagnostic = stderr.decode(errors="replace")
+                raise error
+            try:
+                value = json.loads(output)
+                execution = value["execution"]
+                value = value["skill_result"]
+                result = SkillResult.model_validate(value)
+            except (ValueError, KeyError, TypeError):
+                raise Problem("INVALID_SKILL_RESULT", "Skill 未返回符合协议的 JSON 结果") from None
+            return result, execution
+        finally:
+            if proc:
+                try:
+                    os.killpg(proc.pid, signal.SIGTERM)
+                except ProcessLookupError:
+                    pass
+                try:
+                    await asyncio.wait_for(proc.wait(), timeout=0.5)
+                except TimeoutError:
+                    try:
+                        os.killpg(proc.pid, signal.SIGKILL)
+                    except ProcessLookupError:
+                        pass
+                    await proc.wait()
+                # Also clean descendants if the entry exited while leaving its process group alive.
+                try:
+                    os.killpg(proc.pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
+            for reader in readers:
+                if not reader.done():
+                    reader.cancel()
+            await asyncio.gather(*readers, return_exceptions=True)
+            shutil.rmtree(folder, ignore_errors=True)

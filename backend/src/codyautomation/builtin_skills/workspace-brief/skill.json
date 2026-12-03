@@ -1,0 +1,7 @@
+{
+  "name": "workspace-brief",
+  "display_name": "工作目录简报",
+  "description": "由 Agent 读取工作目录里的文件，整理有来源的简报。",
+  "allowed_tools": ["read_skill", "list_skills", "read_file", "list_directory", "glob", "grep"],
+  "input_schema": {"focus": {"type": "string", "label": "关注内容", "default": "最近更新的资料与待处理事项"}}
+}

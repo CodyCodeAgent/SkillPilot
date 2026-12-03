@@ -1,0 +1,9 @@
+{
+  "name": "condition-watch",
+  "display_name": "按条件检查并处理",
+  "description": "由 Agent 按业务说明自行取数并判断条件，仅在条件首次满足时产生事件。",
+  "allowed_tools": ["read_skill", "list_skills", "read_file", "exec_command", "webfetch"],
+  "input_schema": {
+    "check": {"type": "string", "label": "检查与取数方法", "required": true, "description": "写清要用的 CLI、脚本或接口，以及判断条件。"}
+  }
+}

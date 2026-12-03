@@ -1,0 +1,11 @@
+{
+  "name": "pre-review-monitor",
+  "display_name": "预审监控简报",
+  "description": "Agent 按 Skill 调用包内脚本，只读原监控快照并生成有来源的简报。",
+  "allowed_tools": ["read_skill", "list_skills", "read_file", "exec_command"],
+  "input_schema": {
+    "database_path": {"type": "string", "label": "监控快照路径", "default": "~/pre-review-monitor/data/monitor.sqlite", "required": true, "description": "这是此 Skill 的业务参数；由 Agent 调用辅助脚本读取。"},
+    "window_hours": {"type": "integer", "label": "统计最近多少小时", "default": 24, "min": 1, "max": 168},
+    "stale_after_minutes": {"type": "integer", "label": "采集时间超过多少分钟算过期", "default": 15, "min": 1, "max": 1440}
+  }
+}
