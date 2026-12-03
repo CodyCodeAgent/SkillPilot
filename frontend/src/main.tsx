@@ -24,6 +24,7 @@ import {
   X,
 } from "lucide-react";
 import ReactMarkdown from "react-markdown";
+import { SystemGuide } from "./SystemGuide";
 import "./style.css";
 
 type Obj = Record<string, any>;
@@ -81,6 +82,11 @@ const date = (n?: number, zone = "Asia/Shanghai") =>
     ? new Date(n).toLocaleString("zh-CN", { hour12: false, timeZone: zone })
     : "—";
 const short = (s: string) => s.slice(0, 8);
+const pages = new Set(["tasks", "skills", "runs", "targets", "settings", "system"]);
+function pageFromHash() {
+  const value = window.location.hash.slice(1);
+  return pages.has(value) ? value : "tasks";
+}
 const blankTask = (executor = "cody"): Obj => ({
   name: "",
   skill_name: "",
@@ -212,10 +218,11 @@ function Modal({ title, children, onClose, wide = false, footer }: any) {
 }
 
 function App() {
+  const navigation = useRef<HTMLElement>(null);
   const [auth, setAuth] = useState<"loading" | "login" | "password" | "ready">(
     "loading",
   );
-  const [page, setPage] = useState("tasks");
+  const [page, setPage] = useState(pageFromHash);
   const [skills, setSkills] = useState<Obj[]>([]);
   const [tasks, setTasks] = useState<Obj[]>([]);
   const [connections, setConnections] = useState<Obj[]>([]);
@@ -232,6 +239,22 @@ function App() {
   const [retry, setRetry] = useState<Obj | null>(null);
   const [busy, setBusy] = useState(false);
   const [filter, setFilter] = useState("");
+  useEffect(() => {
+    navigation.current
+      ?.querySelector<HTMLElement>('[aria-current="page"]')
+      ?.scrollIntoView({ block: "nearest", inline: "nearest", behavior: "auto" });
+  }, [page, auth]);
+  function navigate(value: string) {
+    setPage(value);
+    setError("");
+    window.location.hash = value;
+    window.scrollTo({ top: 0, behavior: "auto" });
+  }
+  useEffect(() => {
+    const update = () => setPage(pageFromHash());
+    window.addEventListener("hashchange", update);
+    return () => window.removeEventListener("hashchange", update);
+  }, []);
   async function load() {
     const [s, t, c, r, d, meta] = await Promise.all([
       api("/skills"),
@@ -341,6 +364,7 @@ function App() {
     runs: ["运行记录", "查看每次 Agent 执行的结果、工具记录和投递状态。"],
     settings: ["工作区与运行引擎", "选择工作目录、Agent 引擎和可用工具。"],
     targets: ["通知目标", "选择结果发到哪里，查看独立投递回执。"],
+    system: ["系统说明", "了解核心配置、运行原理和当前支持范围。"],
   };
   return (
     <div className="app-shell">
@@ -353,22 +377,31 @@ function App() {
             Cody<span>Automation</span>
           </div>
         </div>
+        <select
+          className="mobile-page-select"
+          aria-label="工作台页面"
+          value={page}
+          onChange={(e) => navigate(e.target.value)}
+        >
+          {Object.entries(headings).map(([id, value]) => (
+            <option key={id} value={id}>{id === "settings" ? "工作区与引擎" : value[0]}</option>
+          ))}
+        </select>
         <span className="nav-caption">工作台</span>
-        <nav>
+        <nav ref={navigation} className="desktop-navigation" aria-label="工作台导航">
           {[
             ["tasks", Activity, "自动化任务"],
             ["skills", BookOpen, "Skill 库"],
             ["runs", FileText, "运行记录"],
             ["targets", Bell, "通知目标"],
             ["settings", Settings, "工作区与引擎"],
+            ["system", BookOpen, "系统说明"],
           ].map(([id, Icon, title]: any) => (
             <button
               key={id}
               className={page === id ? "active" : ""}
-              onClick={() => {
-                setPage(id);
-                setError("");
-              }}
+              aria-current={page === id ? "page" : undefined}
+              onClick={() => navigate(id)}
             >
               <Icon size={18} />
               {title}
@@ -457,6 +490,7 @@ function App() {
             {notice}
           </div>
         )}
+        {page === "system" && <SystemGuide onNavigate={navigate} />}
         {page === "tasks" && (
           <>
             {!connections.some((c) => c.kind === "model") &&
@@ -992,7 +1026,7 @@ function App() {
                 "任务已保存",
               );
               setTaskEditor(null);
-              setPage("tasks");
+              navigate("tasks");
             } catch {}
           }}
         />
