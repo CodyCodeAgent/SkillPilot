@@ -315,6 +315,7 @@ def test_card_api_session_csrf_binding_errors_and_save_readback(tmp_path):
     settings = Settings(data_dir=tmp_path / "data", key_path=tmp_path / "key")
     with TestClient(create_app(settings, workers=False)) as client:
         assert client.get("/api/v1/cards/designs").status_code == 401
+        assert client.post("/api/v1/cards/refinements", json={}).status_code == 401
         login = client.post(
             "/api/v1/auth/login",
             json={
@@ -324,6 +325,10 @@ def test_card_api_session_csrf_binding_errors_and_save_readback(tmp_path):
         ).json()
         body = {"skill_name": "workspace-brief", "spec": SPEC, "sample_result": RESULT}
         assert client.post("/api/v1/cards/preview", json=body).status_code == 403
+        assert (
+            client.post("/api/v1/cards/refinements", json={**body, "instruction": "改成蓝色"}).status_code
+            == 403
+        )
         client.headers["X-CSRF-Token"] = login["csrf_token"]
         client.post("/api/v1/auth/password", json={"password": "Only-Card-Test-Password-2026"})
         preview = client.post("/api/v1/cards/preview", json=body)

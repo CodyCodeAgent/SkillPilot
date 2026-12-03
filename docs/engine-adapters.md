@@ -79,3 +79,6 @@ Codex 保留原有真实只读预览验收。新增 Gemini、Trae 和自定义�
 - [Gemini 配置目录](https://geminicli.com/docs/reference/configuration/)
 - [Trae CLI 2.0 参数](https://docs.trae.cn/cli_command-line-parameters)
 - [Trae CLI 环境变量](https://docs.trae.cn/cli_environment-variables)
+
+
+自然语言卡片调整复用相同引擎连接、路径、配置目录与 Profile。标准输入可带 purpose=card_refinement，此时 context.design_request 包含当前布局、自然语言要求与已有字段；自定义 Agent 应仅返回 skill_result.presentation 的完整 CardSpec，不执行原业务流程。API 模型使用既有连接且不开放工具，设计请求与平台业务 Run/通知独立，详见 [卡片设计](card-designer.md)。

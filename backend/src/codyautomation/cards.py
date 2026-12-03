@@ -573,6 +573,8 @@ class Cards:
                 "task_name": json.loads(row["definition_json"])["name"],
                 "created_at": row["created_at"],
             }
+            definition = json.loads(row["definition_json"])
+            metadata.update({key: definition.get(key) for key in ("executor", "engine_ref", "model_ref")})
         elif sample_result is not None:
             try:
                 result = SkillResult.model_validate(sample_result).model_dump()

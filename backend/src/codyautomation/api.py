@@ -18,6 +18,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from . import APP_NAME, __version__
 from .card_models import CardSpec
+from .card_refinements import RefinementRequest
 from .config import Settings
 from .domain import ConnectionInput, Problem, RunRequest, SkillPublish, TaskDefinition, TaskUpdate
 from .runtime import DEFAULT_TOOLS, Runtime
@@ -494,6 +495,22 @@ def create_app(settings: Settings | None = None, workers=True, static_dir: Path 
     @app.post(API + "/cards/suggest")
     async def suggest_card(value: CardSource):
         return await runtime.cards.suggest(value.skill_name, value.source_run_id, value.sample_result)
+
+    @app.post(API + "/cards/refinements", status_code=202)
+    async def refine_card(value: RefinementRequest, idempotency_key: str = Header(default="")):
+        return await runtime.card_refinements.submit(value, idempotency_key)
+
+    @app.get(API + "/cards/refinements")
+    async def card_refinements(skill_name: str):
+        return {"items": await runtime.card_refinements.list(skill_name)}
+
+    @app.get(API + "/cards/refinements/{job_id}")
+    async def card_refinement(job_id: str):
+        return await runtime.card_refinements.get(job_id)
+
+    @app.post(API + "/cards/refinements/{job_id}/cancel")
+    async def cancel_card_refinement(job_id: str):
+        return await runtime.card_refinements.cancel(job_id)
 
     @app.post(API + "/cards/preview")
     async def preview_card(value: CardPreview):

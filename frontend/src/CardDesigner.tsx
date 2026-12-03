@@ -16,9 +16,26 @@ import {
 } from "lucide-react";
 import ReactMarkdown from "react-markdown";
 import { destinationLabel } from "./FeishuChannel";
+import { CardRefinement } from "./CardRefinement";
 
 type Obj = Record<string, any>;
-type Request = (path: string, method?: string, body?: any) => Promise<any>;
+type Request = (
+  path: string,
+  method?: string,
+  body?: any,
+  headers?: Obj,
+) => Promise<any>;
+function canonicalSpec(value: Obj) {
+  return JSON.stringify(value, (_, entry) =>
+    entry && typeof entry === "object" && !Array.isArray(entry)
+      ? Object.fromEntries(
+          Object.keys(entry)
+            .sort()
+            .map((key) => [key, entry[key]]),
+        )
+      : entry,
+  );
+}
 const themes: Obj = {
   auto: "按业务状态",
   blue: "蓝色",
@@ -344,7 +361,9 @@ export function CardDesigner({
   const [jsonError, setJsonError] = useState("");
   const [jsonPending, setJsonPending] = useState(false);
   const [dirty, setDirty] = useState(false);
+  const [refineUndo, setRefineUndo] = useState<Obj[]>([]);
   const [testTarget, setTestTarget] = useState("");
+  const [testFeedback, setTestFeedback] = useState<Obj | null>(null);
   const [confirmTest, setConfirmTest] = useState(false);
   const initialized = useRef(false);
   const loading = useRef(0);
@@ -382,7 +401,9 @@ export function CardDesigner({
       return { sample_result: JSON.parse(currentSample) };
     return currentSource ? { source_run_id: currentSource } : {};
   }
-  function changeSpec(value: Obj) {
+  function changeSpec(value: Obj, keepUndo = false) {
+    setTestFeedback(null);
+    if (!keepUndo) setRefineUndo([]);
     cancelJSON();
     setSpec(value);
     setJsonText(JSON.stringify(value, null, 2));
@@ -394,6 +415,8 @@ export function CardDesigner({
     if (spec) changeSpec({ ...spec, [key]: value });
   }
   async function loadDesign(id: string) {
+    setTestFeedback(null);
+    setRefineUndo([]);
     cancelJSON();
     setBusy("load");
     setError("");
@@ -416,6 +439,8 @@ export function CardDesigner({
     }
   }
   async function chooseSkill(value: string, initialDesigns?: Obj[]) {
+    setTestFeedback(null);
+    setRefineUndo([]);
     cancelJSON();
     const token = ++loading.current;
     setSkillName(value);
@@ -690,6 +715,17 @@ export function CardDesigner({
             <Sparkles size={16} />按 Skill 自动设计
           </button>
           <button
+            disabled={!spec || (!!busy && busy !== "refine")}
+            onClick={() => setTab("natural")}
+          >
+            {busy === "refine" ? (
+              <Loader2 size={16} className="spin" />
+            ) : (
+              <Sparkles size={16} />
+            )}
+            自然语言调整
+          </button>
+          <button
             disabled={!spec || !!busy || !!jsonError || jsonPending}
             onClick={() => save(true)}
           >
@@ -713,6 +749,7 @@ export function CardDesigner({
       <div className="card-source-controls">
         <Field label="选择 Skill">
           <select
+            disabled={busy === "refine"}
             value={skillName}
             onChange={(e) => chooseSkill(e.target.value)}
           >
@@ -725,6 +762,7 @@ export function CardDesigner({
         </Field>
         <Field label="预览数据">
           <select
+            disabled={busy === "refine"}
             value={source}
             onChange={(e) => {
               cancelJSON();
@@ -746,6 +784,7 @@ export function CardDesigner({
         </Field>
         <Field label="已保存样式">
           <select
+            disabled={busy === "refine"}
             value={design?.id || ""}
             onChange={(e) =>
               e.target.value
@@ -768,6 +807,7 @@ export function CardDesigner({
           <summary>样例结果 JSON · 仅用于设计预览</summary>
           <textarea
             aria-label="样例结果 JSON"
+            disabled={busy === "refine"}
             value={sample}
             spellCheck={false}
             onChange={(e) => {
@@ -799,10 +839,14 @@ export function CardDesigner({
         </div>
       ) : (
         <div className="card-builder-grid">
-          <section className="card-properties" aria-label="卡片样式编辑">
+          <section
+            className={`card-properties ${tab === "natural" ? "card-natural-mode" : ""}`}
+            aria-label="卡片样式编辑"
+          >
             <div className="card-editor-tabs" role="tablist">
               {[
                 ["basic", "基础样式"],
+                ["natural", "自然语言"],
                 ["metrics", "指标"],
                 ["blocks", "内容区块"],
                 ["json", "JSON"],
@@ -817,7 +861,55 @@ export function CardDesigner({
                 </button>
               ))}
             </div>
-            <div className="card-property-content">
+            <fieldset
+              className="card-property-content"
+              disabled={busy === "refine" && tab !== "natural"}
+            >
+              <div hidden={tab !== "natural"}>
+                <CardRefinement
+                  key={skillName + ":" + source}
+                  request={request}
+                  skillName={skillName}
+                  sourceKey={source}
+                  sourcePayload={sourcePayload}
+                  spec={spec}
+                  connections={targets}
+                  preferred={preview?.source}
+                  onBusy={(active) => {
+                    if (active) setNotice("");
+                    setBusy((current) =>
+                      active ? "refine" : current === "refine" ? "" : current,
+                    );
+                  }}
+                  onFeedback={(message) => {
+                    setNoticeKind("warning");
+                    setNotice("调整未完成，当前草稿保留：" + message);
+                  }}
+                  canUndo={refineUndo.length > 0}
+                  onUndo={() => {
+                    const previous = refineUndo[refineUndo.length - 1];
+                    if (previous) {
+                      setRefineUndo(refineUndo.slice(0, -1));
+                      changeSpec(previous, true);
+                      setNotice("已撤回上次布局调整，尚未保存。");
+                    }
+                  }}
+                  onApply={(value) => {
+                    if (canonicalSpec(spec) === canonicalSpec(value.spec)) {
+                      setNoticeKind("warning");
+                      setNotice(
+                        "本轮没有改变当前布局，可以继续描述想改的地方。",
+                      );
+                      return;
+                    }
+                    setRefineUndo((previous) => [...previous.slice(-9), spec]);
+                    changeSpec(value.spec, true);
+                    setPreview(value);
+                    setNoticeKind("success");
+                    setNotice("模型调整已加入预览，点击保存后生效。");
+                  }}
+                />
+              </div>
               {tab === "basic" && (
                 <>
                   <Field label="样式名称">
@@ -924,6 +1016,30 @@ export function CardDesigner({
               )}
               {tab === "metrics" && (
                 <>
+                  <details className="card-quick-order" open>
+                    <summary>快速调整指标顺序</summary>
+                    {(spec.metrics || []).map((metric: Obj, index: number) => (
+                      <div key={index}>
+                        <span>
+                          {index + 1}. {metric.label}
+                        </span>
+                        <button
+                          aria-label={`快速上移指标 ${index + 1}`}
+                          disabled={index === 0}
+                          onClick={() => move("metrics", index, -1)}
+                        >
+                          <ArrowUp size={14} />
+                        </button>
+                        <button
+                          aria-label={`快速下移指标 ${index + 1}`}
+                          disabled={index === spec.metrics.length - 1}
+                          onClick={() => move("metrics", index, 1)}
+                        >
+                          <ArrowDown size={14} />
+                        </button>
+                      </div>
+                    ))}
+                  </details>
                   <p className="card-control-help">
                     指标直接绑定结果字段；缺失值显示“未提供”。口径与单位沿用
                     Skill，可在这里调整展示。
@@ -1218,7 +1334,7 @@ export function CardDesigner({
                   </details>
                 </>
               )}
-            </div>
+            </fieldset>
           </section>
           <section className="card-preview-column" aria-label="卡片预览区域">
             <div className="card-preview-toolbar">
@@ -1279,6 +1395,7 @@ export function CardDesigner({
                   value={testTarget}
                   onChange={(e) => {
                     setTestTarget(e.target.value);
+                    setTestFeedback(null);
                     setConfirmTest(false);
                   }}
                 >
@@ -1309,6 +1426,14 @@ export function CardDesigner({
                 发送测试卡片
               </button>
             </div>
+            {testFeedback && (
+              <p
+                className={`card-test-feedback ${testFeedback.kind}`}
+                role="status"
+              >
+                {testFeedback.text}
+              </p>
+            )}
             {confirmTest && (
               <div
                 ref={confirmation}
@@ -1333,6 +1458,7 @@ export function CardDesigner({
                       sending.current = true;
                       setBusy("send");
                       setError("");
+                      setTestFeedback(null);
                       try {
                         const value = await request("/cards/test", "POST", {
                           skill_name: skillName,
@@ -1343,15 +1469,19 @@ export function CardDesigner({
                         setNoticeKind(
                           value.status === "sent" ? "success" : "warning",
                         );
-                        setNotice(
-                          value.status === "sent"
-                            ? "测试卡片已确认接收；回执已记录。"
-                            : value.message ||
-                                "未取得可信回执，请先核对目标群，避免重复发送。",
-                        );
+                        setNotice("");
+                        setTestFeedback({
+                          kind: value.status === "sent" ? "success" : "warning",
+                          text:
+                            value.status === "sent"
+                              ? "测试卡片已确认接收；回执已记录。"
+                              : value.message ||
+                                "接收状态待核实，请先核对目标群。",
+                        });
                         setConfirmTest(false);
                       } catch (e: any) {
                         setError(e.message);
+                        setTestFeedback({ kind: "warning", text: e.message });
                       } finally {
                         sending.current = false;
                         setBusy("");

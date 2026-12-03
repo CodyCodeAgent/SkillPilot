@@ -78,3 +78,25 @@ Codex/Gemini/Trae CLI 适配器使用 `presentation_json` 字符串承载该可�
 飞书结构参考：[JSON 2.0 组件](https://open.feishu.cn/document/feishu-cards/card-json-v2-components/component-json-v2-overview)、[富文本与字体枚举](https://open.feishu.cn/document/feishu-cards/card-json-v2-components/content-components/rich-text)、[颜色枚举](https://open.feishu.cn/document/feishu-cards/enumerations-for-fields-related-to-color)。
 
 升级已使用的实例时，安装器保留已有内置 Skill。需要新的展示建议时，可以为该 Skill 发布含 presentation 的新版本，再保存为默认卡片；已有任务仍使用原 Skill 版本。卡片设计页读取最新展示建议，接纳运行时使用已保存的默认卡片。
+
+
+## 自然语言调整
+
+在 Skill 初稿或现有样式上点击“自然语言调整”，例如“把超时和技术失败放在第一排，蓝色标题，两列，明细折叠”。设计引擎可选已有 Codex/Gemini/Trae/自定义 Agent 连接，或已有 API 模型；未配置专用引擎时可选默认本机 Codex。CLI 沿用程序路径、配置目录和 Profile，API 使用服务端保存的模型、Base URL 与 Key（需要 ai 扩展）。
+
+设计请求只使用当前 CardSpec、Skill 说明和已有结果字段/样例，不启动原业务任务，不提交业务状态或创建 Outbox。API 模型不开放工具，CLI 在独立工作目录以只读/plan 模式执行；CLI 自身配置的权限仍由所选引擎管理，不构成多租户隔离。自定义程序需按相同协议返回 skill_result.presentation。
+
+模型返回完整候选 CardSpec，平台校验结构、实际字段和发送大小，保留原报告链接、按钮绑定与业务风险规则。当前布局才是连续调整的依据。页面的修改摘要由配置差异生成，模型自己的说明单独折叠；配置没有变化时明确提示，不把模型说“完成”当作实际变更。缺少字段、无效格式或生成失败时保留原草稿。
+
+候选仅进入预览，用户可继续描述、撤回上次有效调整或手动编辑，满意后保存。生成记录可在刷新后从“最近的调整”载入；未保存的候选不会替换默认样式。已有样式和业务数据保持其原有版本规则。
+
+`card_refinements` 独立持久化设计请求、固定引擎修订、进程归属、状态、候选与错误。请求使用 Idempotency-Key 去重；单实例同时执行 1 个设计、最多接纳 3 个活动请求。生成时限 180 秒，可取消并回收子进程。失败后的显式重试使用新请求标识；网络结果未知时复用原标识，避免重复调用。服务重启将未完成设计标为 interrupted，不自动重新消费模型额度。
+
+| 方法与路径（`/api/v1`） | 作用 |
+| --- | --- |
+| POST `/cards/refinements` | 传当前 spec、instruction、数据来源、engine_ref 或 model_ref；返回设计任务 |
+| GET `/cards/refinements?skill_name=…` | 最近 8 条调整记录 |
+| GET `/cards/refinements/{id}` | 查询进度、已校验候选和实际修改摘要 |
+| POST `/cards/refinements/{id}/cancel` | 取消活动设计并清理进程 |
+
+自然语言输入只表达展示要求。需要新的业务字段时，应先让业务 Skill 提供该字段，再绑定到卡片。

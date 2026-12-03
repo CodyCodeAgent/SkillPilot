@@ -85,7 +85,12 @@ class ProcessExecutor:
         environment: dict,
         backend="cody",
         on_progress=None,
+        *,
+        purpose=None,
+        process_table="runs",
     ):
+        if process_table not in {"runs", "card_refinements"}:
+            raise ValueError("Unknown execution owner")
         run_id = run["id"]
         folder = self.work_root / run_id
         folder.mkdir(parents=True, exist_ok=False, mode=0o700)
@@ -101,6 +106,8 @@ class ProcessExecutor:
             "stream_progress": backend != "cody",
             "backend": backend,
         }
+        if purpose:
+            envelope["purpose"] = purpose
         payload = dump(envelope).encode()
         if len(payload) > 1024 * 1024:
             shutil.rmtree(folder)
@@ -176,7 +183,7 @@ class ProcessExecutor:
 
             def register(db):
                 return db.execute(
-                    "UPDATE runs SET pid=?,pid_start=? WHERE id=? AND execution_token=? AND status='running'",
+                    f"UPDATE {process_table} SET pid=?,pid_start=? WHERE id=? AND execution_token=? AND status='running'",
                     (proc.pid, started, run_id, run["execution_token"]),
                 ).rowcount
 

@@ -81,6 +81,12 @@ async def execute(envelope):
         "previous_state": context["state"],
         "mode": context["mode"],
     }
+    if envelope.get("purpose") == "card_refinement":
+        prompt = {
+            "instructions": envelope["instructions"],
+            "design_request": context["design_request"],
+            "output_contract": "仅生成卡片设计。完整 CardSpec 放在 presentation_json；body 简述修改。data_json 为 {}，state_json 为 null，events 与 warnings 为数组。不调用工具，不读取文件，不取业务数据，不发送通知。",
+        }
     process = await asyncio.create_subprocess_exec(
         *args,
         stdin=asyncio.subprocess.PIPE,

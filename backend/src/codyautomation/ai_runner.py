@@ -107,6 +107,12 @@ async def execute(envelope):
         },
         ensure_ascii=False,
     )
+    if envelope.get("purpose") == "card_refinement":
+        builder.system_prompt(
+            envelope["instructions"]
+            + "最终仅返回 SkillResult JSON；完整 CardSpec 放在 presentation，body 简述修改，data={}，events=[]，state=null。"
+        )
+        prompt = json.dumps(context["design_request"], ensure_ascii=False)
     async with builder.build() as client:
         if environment.get("mcp_servers"):
             await client.start_mcp()

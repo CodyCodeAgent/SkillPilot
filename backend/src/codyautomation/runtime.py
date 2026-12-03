@@ -8,6 +8,7 @@ import time
 from pathlib import Path
 
 from .automations import Automations
+from .card_refinements import CardRefinements
 from .cards import Cards
 from .catalog import Catalog
 from .config import InstanceLock, Settings
@@ -48,6 +49,7 @@ class Runtime:
         self.loops = []
         self.started = False
         self.cards = Cards(self.store, self.catalog, self.vault)
+        self.card_refinements = CardRefinements(self)
         self._codex_probe = None
         self._codex_checked_at = 0
 
@@ -72,6 +74,7 @@ class Runtime:
             await self.vault.initialize()
             await self.auth.initialize()
             await self.recover()
+            await self.card_refinements.recover()
             self.network = Network(self.settings)
             self.delivery = Delivery(self.store, self.vault, self.network, self.feishu)
             from .builtins import install
@@ -127,6 +130,7 @@ class Runtime:
         await self.store.write(recover)
 
     async def close(self):
+        await self.card_refinements.close()
         self.feishu.pending.clear()
         for task in self.loops:
             task.cancel()

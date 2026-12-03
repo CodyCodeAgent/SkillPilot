@@ -71,6 +71,13 @@ async def execute(envelope):
             "最终仅返回 output_schema 定义的 JSON 对象，不要 Markdown 围栏。data_json、state_json、payload_json 是 JSON 字符串。",
         ],
     }
+    if envelope.get("purpose") == "card_refinement":
+        prompt = {
+            "instructions": envelope["instructions"],
+            "design_request": context["design_request"],
+            "output_schema": output_schema(),
+            "output_contract": "仅设计卡片，不调用工具或读取文件。完整 CardSpec 放在 presentation_json，body 简述修改；data_json={}，state_json=null，events=[]，warnings=[]。",
+        }
     args = [executable]
     if backend == "gemini":
         # Plan restricts reads. auto_edit permits edits, but does not auto-approve shell/MCP.

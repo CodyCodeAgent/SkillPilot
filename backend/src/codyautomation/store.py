@@ -84,6 +84,12 @@ CREATE TABLE IF NOT EXISTS card_design_versions(
 CREATE TABLE IF NOT EXISTS card_defaults(
  skill_name TEXT PRIMARY KEY REFERENCES skills(name),design_id TEXT NOT NULL,revision INTEGER NOT NULL,
  FOREIGN KEY(design_id,revision) REFERENCES card_design_versions(design_id,revision));
+CREATE TABLE IF NOT EXISTS card_refinements(
+ id TEXT PRIMARY KEY,skill_name TEXT NOT NULL REFERENCES skills(name),source_run_id TEXT,
+ request_key TEXT NOT NULL UNIQUE,request_digest TEXT NOT NULL,request_json TEXT NOT NULL,
+ provider TEXT NOT NULL,status TEXT NOT NULL,execution_token TEXT NOT NULL,
+ progress TEXT,result_json TEXT,error TEXT,pid INTEGER,pid_start TEXT,
+ created_at INTEGER NOT NULL,started_at INTEGER,finished_at INTEGER);
 CREATE TABLE IF NOT EXISTS audit_events(
  id INTEGER PRIMARY KEY AUTOINCREMENT,operation TEXT NOT NULL,object_id TEXT NOT NULL,payload TEXT NOT NULL,
  created_at INTEGER NOT NULL);

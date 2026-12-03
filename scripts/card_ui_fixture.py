@@ -30,6 +30,24 @@ agent.write_text(
 import json,os,sys
 from pathlib import Path
 envelope=json.load(sys.stdin)
+if envelope.get('purpose')=='card_refinement':
+    import time
+    design=envelope['context']['design_request']
+    spec=design['current_spec'];instruction=design['instruction']
+    if '等待取消' in instruction:
+        import subprocess
+        child=subprocess.Popen([sys.executable,'-c','import time;time.sleep(100)'])
+        Path(__file__).with_name('design-child.pid').write_text(str(child.pid));time.sleep(100)
+    time.sleep(.8)
+    spec['theme']='purple' if '紫色' in instruction else 'blue'
+    if '三列' in instruction: spec['columns']=3
+    if '超时' in instruction:
+        spec['metrics'].sort(key=lambda item: 0 if ('超时' in item['label'] or '失败' in item['label']) else 1)
+    if '折叠' in instruction:
+        for block in spec['blocks']: block['collapsed']=True
+    if '缺失字段' in instruction: spec['metrics'].append({'path':'data.missing_money','label':'未提供金额'})
+    print(json.dumps({'type':'automation.result','result':{'skill_result':{'title':'卡片设计','body':'已按描述调整标题主题、指标顺序与内容折叠，数值继续绑定已有结果。','presentation':spec},'execution':{'adapter':'isolated-design-cli','tools':[],'usage':{'input_tokens':120,'output_tokens':80}}}}),flush=True)
+    raise SystemExit()
 skill=Path(envelope['skill_path'])/'SKILL.md'
 assert skill.is_file()
 source=Path(os.environ['CARD_DATASET'])
