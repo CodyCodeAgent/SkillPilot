@@ -113,7 +113,7 @@ class TaskDefinition(Model):
     name: str = Field(min_length=1, max_length=120)
     skill_name: str
     skill_version: str = "latest"
-    executor: Literal["cody", "codex"] = "cody"
+    executor: Literal["cody", "codex", "gemini", "trae", "custom"] = "cody"
     codex_sandbox: Literal["read-only", "workspace-write"] = "read-only"
     task_prompt: str = Field(
         default="请按该 Skill 完成本次任务，并给出有依据的结果。", min_length=1, max_length=16384

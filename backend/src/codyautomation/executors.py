@@ -47,11 +47,11 @@ async def read_codex_output(pipe, on_progress):
     while line := await pipe.readline():
         size += len(line)
         if size > 4 * 1024 * 1024:
-            raise Problem("OUTPUT_TOO_LARGE", "Codex 运行输出超过大小上限")
+            raise Problem("OUTPUT_TOO_LARGE", "Agent 运行输出超过大小上限")
         try:
             value = json.loads(line)
         except (ValueError, TypeError):
-            raise Problem("INVALID_EXECUTOR_OUTPUT", "Codex 执行器返回了无效的进度数据") from None
+            raise Problem("INVALID_EXECUTOR_OUTPUT", "Agent 执行器返回了无效的进度数据") from None
         if value.get("type") == "automation.progress":
             count += 1
             if (
@@ -59,15 +59,15 @@ async def read_codex_output(pipe, on_progress):
                 or value.get("event_type") not in {"agent.progress", "agent.tool"}
                 or not isinstance(value.get("payload"), dict)
             ):
-                raise Problem("INVALID_EXECUTOR_OUTPUT", "Codex 进度数据超出允许范围")
+                raise Problem("INVALID_EXECUTOR_OUTPUT", "Agent 进度数据超出允许范围")
             if on_progress:
                 await on_progress(value["event_type"], value["payload"])
         else:
             if final is not None:
-                raise Problem("INVALID_EXECUTOR_OUTPUT", "Codex 返回了重复的最终结果")
+                raise Problem("INVALID_EXECUTOR_OUTPUT", "Agent 返回了重复的最终结果")
             final = value.get("result") if value.get("type") == "automation.result" else value
     if final is None:
-        raise Problem("INVALID_EXECUTOR_OUTPUT", "Codex 未返回最终结果")
+        raise Problem("INVALID_EXECUTOR_OUTPUT", "Agent 未返回最终结果")
     return dump(final).encode()
 
 
@@ -89,7 +89,7 @@ class ProcessExecutor:
         folder = self.work_root / run_id
         folder.mkdir(parents=True, exist_ok=False, mode=0o700)
         manifest = skill["manifest"]
-        entry = "--codex" if backend == "codex" else "--ai"
+        entry = "--ai" if backend == "cody" else "--cli"
         envelope = {
             "context": context,
             "manifest": manifest,
@@ -97,7 +97,8 @@ class ProcessExecutor:
             "instructions": skill["instructions"],
             "model": model,
             "environment": environment,
-            "stream_progress": backend == "codex",
+            "stream_progress": backend != "cody",
+            "backend": backend,
         }
         payload = dump(envelope).encode()
         if len(payload) > 1024 * 1024:
@@ -107,11 +108,25 @@ class ProcessExecutor:
         readers = []
         try:
             inherited = {}
-            if backend == "codex":
+            if backend != "cody":
                 inherited = {
                     k: os.environ[k]
                     for k in (
-                        "CODEX_HOME",
+                        *(
+                            {
+                                "codex": ("CODEX_HOME", "CODEX_CA_CERTIFICATE"),
+                                "trae": ("TRAE_HOME", "TRAECLI_HOST", "TRAECLI_PERSONAL_ACCESS_TOKEN"),
+                                "gemini": (
+                                    "GEMINI_CLI_HOME",
+                                    "GEMINI_API_KEY",
+                                    "GOOGLE_API_KEY",
+                                    "GOOGLE_APPLICATION_CREDENTIALS",
+                                    "GOOGLE_CLOUD_PROJECT",
+                                    "GOOGLE_CLOUD_LOCATION",
+                                    "GOOGLE_GENAI_USE_VERTEXAI",
+                                ),
+                            }.get(backend, ())
+                        ),
                         "CODEX_CA_CERTIFICATE",
                         "HTTPS_PROXY",
                         "HTTP_PROXY",
@@ -169,7 +184,7 @@ class ProcessExecutor:
             readers = [
                 asyncio.create_task(
                     read_codex_output(proc.stdout, on_progress)
-                    if backend == "codex"
+                    if backend != "cody"
                     else bounded_read(proc.stdout, 1024 * 1024, True)
                 ),
                 asyncio.create_task(bounded_read(proc.stderr, 32 * 1024, False)),

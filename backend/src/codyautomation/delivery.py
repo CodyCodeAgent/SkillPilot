@@ -20,13 +20,30 @@ def card(payload):
         body = "**数据提示**\n" + "\n".join(payload["warnings"]) + "\n\n" + body
     if len(body.encode()) > 24000:
         body = body.encode()[:23500].decode(errors="ignore") + "\n\n（卡片已节选，完整报告请在工作台查看。）"
+    details = []
+    if payload.get("task_name"):
+        details.append("任务：" + payload["task_name"])
+    if payload.get("status"):
+        details.append(
+            "状态："
+            + {"completed": "执行完成", "test": "连接测试", "failed": "执行失败"}.get(
+                payload["status"], payload["status"]
+            )
+        )
+    elements = (
+        [{"tag": "div", "text": {"tag": "plain_text", "content": " · ".join(details)}}] if details else []
+    )
+    elements += [
+        {"tag": "markdown", "content": body},
+        {"tag": "note", "elements": [{"tag": "plain_text", "content": "运行编号：" + payload["run_id"]}]},
+    ]
     return {
         "config": {"wide_screen_mode": True},
-        "header": {"title": {"tag": "plain_text", "content": payload["title"]}, "template": "turquoise"},
-        "elements": [
-            {"tag": "markdown", "content": body},
-            {"tag": "note", "elements": [{"tag": "plain_text", "content": "运行编号：" + payload["run_id"]}]},
-        ],
+        "header": {
+            "title": {"tag": "plain_text", "content": payload["title"]},
+            "template": "green" if payload.get("status") == "completed" else "turquoise",
+        },
+        "elements": elements,
     }
 
 

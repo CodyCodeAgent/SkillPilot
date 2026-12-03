@@ -25,11 +25,11 @@ const sections = [
 ] as const;
 
 const concepts = [
-  { name: "运行引擎", icon: Bot, role: "谁来执行", description: "Codex CLI 复用已有登录态；Cody SDK 连接模型 API，负责模型与工具调用循环。", status: "Codex / Cody SDK 已支持", page: "settings", action: "工作区与引擎" },
+  { name: "运行引擎", icon: Bot, role: "谁来执行", description: "Codex、Gemini、Trae CLI 复用各自登录；自定义 Agent 使用 JSON 协议；Cody SDK 连接模型 API。", status: "四类 CLI 接入 / 模型 API", page: "settings", action: "工作区与引擎" },
   { name: "工作区", icon: Folder, role: "在哪里工作", description: "指定后端机器上的工作目录、可用资料和工具环境。不同任务可以复用同一工作区。", status: "已支持", page: "settings", action: "工作区与引擎" },
   { name: "Skill", icon: BookOpen, role: "怎样完成工作", description: "用 SKILL.md 描述取数方法、判断规则和输出要求，可附带脚本与参考资料；发布后保存内容版本。", status: "编辑与发布已支持", page: "skills", action: "Skill 库" },
   { name: "工具", icon: Plug, role: "用什么完成", description: "文件、CLI、脚本、API 或 MCP 提供实际能力。工具由执行引擎接入；工作区目录不是全部工具的存放位置。", status: "按引擎配置，尚未统一管理", page: "settings", action: "工作区与引擎" },
-  { name: "账号与连接", icon: KeyRound, role: "以什么身份访问", description: "工作台账号、飞书登录用户和发送 Bot 分别展示。支持通过本机飞书 CLI 扫码授权；数据库等业务访问使用工具已有的授权。", status: "身份展示与 CLI 扫码已支持", page: "targets", action: "通知渠道" },
+  { name: "账号与连接", icon: KeyRound, role: "以什么身份访问", description: "工作台账号、飞书登录用户和发送 Bot 分别展示。支持指定飞书 CLI 路径与配置档、扫码授权、退出和换号；数据库等业务访问使用工具已有的授权。", status: "身份、扫码、退出与换号已支持", page: "targets", action: "通知渠道" },
   { name: "任务与触发", icon: Clock, role: "何时做什么", description: "选择 Skill、引擎和工作区，填写本次目标与参数，再设置手动、间隔、Cron 或外部 Webhook。", status: "已支持", page: "tasks", action: "自动化任务" },
   { name: "渠道与目标", icon: Bell, role: "结果交给谁", description: "报告保存到运行记录；需要对外发送时，选择飞书应用机器人、群 Webhook 或 HTTP 接收地址。", status: "已支持", page: "targets", action: "通知渠道" },
 ];
@@ -120,7 +120,7 @@ export function SystemGuide({ onNavigate }: { onNavigate: (page: string) => void
         <section id="guide-start" className="guide-section" aria-labelledby="guide-start-title">
           <div className="guide-section-heading"><div><h2 id="guide-start-title" tabIndex={-1}>第一次使用</h2><p>先验证一次手动预览，再接通通知和定时计划。</p></div></div>
           <ol className="guide-start-steps">
-            <li><span>1</span><div><h3>选引擎，选工作区</h3><p>Codex：在后端所在机器、同一系统账号下先完成 <code>codex login</code>，再检查引擎；也可选择模型 API 模式。工作区填写你自己的目录。</p><button className="text-button" onClick={() => onNavigate("settings")}>前往工作区与引擎<ArrowRight size={14} aria-hidden="true" /></button></div></li>
+            <li><span>1</span><div><h3>选引擎，选工作区</h3><p>在“工作区与引擎”检测 Codex、Gemini、Trae，或指定程序路径与配置目录。在后台机器登录 CLI；API 模式填写地址、模型与 Key。工作区填写你自己的目录。</p><button className="text-button" onClick={() => onNavigate("settings")}>前往工作区与引擎<ArrowRight size={14} aria-hidden="true" /></button></div></li>
             <li><span>2</span><div><h3>选择或编写一个 Skill</h3><p>在 Skill 库编辑指令、参数、参考资料或脚本并发布。先把取数方法、需要的工具和输出要求写清楚。</p><button className="text-button" onClick={() => onNavigate("skills")}>前往 Skill 库<ArrowRight size={14} aria-hidden="true" /></button></div></li>
             <li><span>3</span><div><h3>创建任务，先做预览</h3><p>选择 Skill、引擎和工作区，填入任务目标、参数与合适时限。先使用只读权限，查看 Agent 的实际工具记录和报告。</p><button className="text-button" onClick={() => onNavigate("tasks")}>前往自动化任务<ArrowRight size={14} aria-hidden="true" /></button></div></li>
             <li><span>4</span><div><h3>配置通知，再启用计划</h3><p>报告符合预期后添加通知渠道，在任务里选择发送目标和执行时间。正式执行后分别核对报告和投递回执。</p><button className="text-button" onClick={() => onNavigate("targets")}>前往通知渠道<ArrowRight size={14} aria-hidden="true" /></button></div></li>
@@ -132,8 +132,8 @@ export function SystemGuide({ onNavigate }: { onNavigate: (page: string) => void
         <section id="guide-scope" className="guide-section" aria-labelledby="guide-scope-title">
           <div className="guide-section-heading"><div><h2 id="guide-scope-title" tabIndex={-1}>当前支持范围</h2></div></div>
           <div className="guide-split guide-scope">
-            <div><h3><Check size={18} aria-hidden="true" />现在可以使用</h3><ul><li>Codex CLI 与 Cody SDK，工作区与引擎分别配置。</li><li>Skill 编辑、发布、内容版本及任务参数。</li><li>手动、间隔、Cron 和外部 Webhook 触发。</li><li>运行记录、报告下载、取消、超时与进程清理。</li><li>飞书应用、群 Webhook、HTTP 目标和独立投递回执。</li></ul></div>
-            <div><h3>尚未实现</h3><ul><li>Gemini 等其他 CLI 的专用适配器。</li><li>跨引擎统一工具目录、发现与授权管理。</li><li>平台自管的多账号 OAuth 与跨用户身份隔离。</li><li>多用户权限、远程 Worker 和多机高可用。</li></ul></div>
+            <div><h3><Check size={18} aria-hidden="true" />现在可以使用</h3><ul><li>Codex、Gemini、Trae CLI 与自定义 JSON 协议；另可使用 Cody SDK 模型 API。</li><li>Skill 编辑、发布、内容版本及任务参数。</li><li>手动、间隔、Cron 和外部 Webhook 触发。</li><li>运行记录、报告下载、取消、超时与进程清理。</li><li>飞书应用、群 Webhook、HTTP 目标和独立投递回执。</li></ul></div>
+            <div><h3>尚未实现</h3><ul><li>Gemini 与 Trae 的真实账号验收：当前仅通过受控协议测试。</li><li>跨引擎统一工具目录、发现与授权管理。</li><li>平台自管的多账号 OAuth 与跨用户身份隔离；当前个人登录由飞书 CLI 的配置档管理。</li><li>多用户权限、远程 Worker 和多机高可用。</li></ul></div>
           </div>
           <p className="guide-note">当前适合可信管理员使用的单机部署。连接凭据加密保存在服务端；CLI 登录态仍由 CLI 管理。不要把私有密钥、Webhook 地址或个人机器路径写进公开 Skill。</p>
         </section>
@@ -142,7 +142,9 @@ export function SystemGuide({ onNavigate }: { onNavigate: (page: string) => void
           <div className="guide-section-heading"><div><h2 id="guide-questions-title" tabIndex={-1}>常见问题</h2><p>安装、执行和结果核对时最常遇到的几个问题。</p></div></div>
           <div className="guide-faq">
             <details><summary>别人下载仓库后，会用到我的 CLI 或账号吗？</summary><p>不会。每个部署使用自己的后端机器、程序路径和登录态。“本机”指运行后端服务的机器，不是打开网页的电脑。服务器部署目前不能自动调用你电脑上的 CLI。</p></details>
-            <details><summary>可以把 Codex 程序路径改成 Gemini 吗？</summary><p>不能直接替换。每种 CLI 的启动参数、事件格式、权限和最终结果不同，需要对应适配器。当前只实现 Codex CLI 与 Cody SDK。</p></details>
+            <details><summary>可以把 Codex 程序路径改成 Gemini 吗？</summary><p>请先选择对应 Agent 类型，再配置程序路径。Codex、Gemini 与 Trae CLI 2.0 各有适配器；路径只负责找到程序，不会把交互式程序自动变成可调度的 Agent。其他 Agent 可通过 JSON 标准输入输出协议接入。</p></details>
+            <details><summary>怎样退出飞书并换一个账号？</summary><p>到“通知渠道”查看当前用户与 Bot，点击“切换账号”，确认退出后用另一个飞书账号扫码，再点击“我已扫码，校验登录”。退出会清除后台机器当前 CLI 配置档的个人登录，同档的其他工具也会受影响；Bot 和原通知群保留。选择另一个应用与 Bot，可展开“飞书 CLI 路径与配置档”指定已配置的 Profile。工作台退出与飞书退出分别操作。</p></details>
+            <details><summary>自定义 Agent 怎样接入？</summary><p>准备可执行包装程序，选择“自定义 Agent”并填程序路径。程序从 stdin 读取 JSON，字段包含 context、instructions、manifest、skill_path 和 environment；按 Skill 运行后在 stdout 输出一个 JSON 对象：</p><pre><code>{JSON.stringify({ skill_result: { title: "报告标题", body: "Markdown 报告", data: {}, state: null, events: [], warnings: [] }, execution: { adapter: "my-agent", tools: [], usage: {} } }, null, 2)}</code></pre><p>退出码必须为 0；诊断写入 stderr，stdout 不混入普通日志。任务时限、输出上限和取消由平台控制；程序必须自行落实权限与工具授权。可选进度协议见仓库 docs/engine-adapters.md。</p></details>
             <details><summary>为什么显示 RUN_TIMEOUT？</summary><p>本次运行超过任务配置的整体时限，平台已回收执行进程。先在运行记录查看最后收到的工具事件，检查模型响应、命令与服务连接，再根据任务实际耗时调整时限并预览；延长时限不一定能解决工具或授权问题。</p></details>
             <details><summary>Agent 已结束，为什么没有收到飞书消息？</summary><p>Agent 结果和平台投递分别记录。先确认本次是正式运行、任务选择了目标且满足通知条件，再到通知渠道查看回执。接收状态为“待核实”时，应先核对目标群，避免盲目重复发送。</p></details>
             <details><summary>工作区就是 Agent 的全部上下文吗？</summary><p>不是。一次运行还会加入所选 Skill、任务目标、输入参数、触发事件和此前保存的业务状态；执行过程中继续加入工具返回。当前没有跨任务的统一会话记忆管理。</p></details>

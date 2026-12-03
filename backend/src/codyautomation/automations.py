@@ -46,17 +46,24 @@ class Automations:
         if value["engine_ref"]:
             ref = value["engine_ref"]
             engine = await self.vault.get(ref["id"], ref["revision"])
-            if engine["kind"] != "engine" or engine["config"].get("backend", "codex") != "codex":
+            if engine["kind"] != "engine" or engine["config"].get("backend", "codex") not in {
+                "codex",
+                "gemini",
+                "trae",
+                "custom",
+            }:
                 raise Problem("CONNECTION_KIND", "运行引擎引用的配置类型不正确")
             ref["revision"] = engine["revision"]
-            value["executor"] = "codex"
-        if value["executor"] == "codex":
+            value["executor"] = engine["config"].get("backend", "codex")
+        if value["executor"] != "cody":
             value["model_ref"] = None
         if value["enabled"] and value["executor"] == "cody":
             if not importlib.util.find_spec("cody"):
                 raise Problem("EXECUTOR_UNAVAILABLE", "尚未安装 AI 执行器，请安装项目的 ai 扩展", 503)
             if not value["model_ref"]:
                 raise Problem("MODEL_NOT_CONFIGURED", "请先在连接中配置模型并绑定到任务")
+        if value["executor"] == "custom" and not value["engine_ref"]:
+            raise Problem("ENGINE_NOT_CONFIGURED", "自定义 Agent 需要选择已配置的运行引擎")
         if value["environment_ref"]:
             ref = value["environment_ref"]
             environment = await self.vault.get(ref["id"], ref["revision"])
@@ -398,6 +405,8 @@ class Automations:
                 delivery_id = new_id("delivery")
                 payload = {
                     "kind": action["kind"],
+                    "task_name": value["name"],
+                    "status": "completed",
                     "title": result.title,
                     "body": body,
                     "data": result.data,

@@ -31,7 +31,7 @@ bash install.sh
 ~/.local/share/codyautomation-app/venv/bin/codyautomation serve
 ```
 
-默认安装控制层并使用已安装的 Codex CLI。先在运行后台的机器、同一系统账号下执行 `codex login`，再用 `codex login status` 检查。当前实际验证的版本为 Codex CLI 0.170.0。程序不在 PATH 时，可以在工作台添加运行引擎并指定路径。想安装 Cody SDK 扩展时，运行 `CODY_INSTALL_SDK=1 bash install.sh`。
+默认安装控制层，可使用已安装的 Codex、Gemini 或 Trae CLI 2.0；也支持自定义 JSON 协议 Agent。先在运行后台的机器、同一系统账号下执行 `codex login`，再用 `codex login status` 检查。当前实际验证的版本为 Codex CLI 0.170.0。程序不在 PATH 时，可以在工作台选择 Agent 类型，指定程序路径、配置目录与已有 Profile；检测只核对本机接口，任务预览才会调用模型。想安装 Cody SDK 扩展时，运行 `CODY_INSTALL_SDK=1 bash install.sh`。
 
 打开 <http://127.0.0.1:8770>。账号为 `admin`，初始密码在 `~/.local/share/codyautomation/initial-password`，首次登录必须修改。安装器只在项目专用虚拟环境安装依赖；安装需要能访问 Python 包源，发行包不是完整离线包。
 
@@ -53,9 +53,9 @@ npm --prefix frontend run build
 
 ## 第一次使用
 
-1. **工作区与引擎**：检测本机 Codex 登录，或添加指定程序路径、登录目录和已有 Profile 的 Codex 引擎；使用 Cody SDK 时另添加模型名称、Base URL 和 API Key。
+1. **工作区与引擎**：检测本机 CLI，或添加指定程序路径、配置目录和已有 Profile 的 Codex / Gemini / Trae 引擎；使用 Cody SDK 时另添加模型名称、Base URL 和 API Key。
 2. **Skill 库**：选择内置 Skill，或编写自己的 `SKILL.md`，按需添加 `scripts/`、`references/` 等文本资源与工具范围。发布后产生不可变版本。
-3. **新建任务**：选择 Skill，说明这次要做什么，分别选择运行引擎与工作区。Codex 复用已有登录与模型配置，不填写平台模型 Key；Cody SDK 需要绑定模型服务。业务参数只有 Skill 需要时才填写。
+3. **新建任务**：选择 Skill，说明这次要做什么，分别选择运行引擎与工作区。CLI 复用自己的登录与模型配置，不填写平台模型 Key；Cody SDK 需要绑定模型服务。业务参数只有 Skill 需要时才填写。
 4. **预览**：查看 Agent 的实际工具调用与报告。预览不提交业务状态、不发送平台结果通知；工具仍按所选环境权限执行。
 5. **设置触发和通知**：支持手动、间隔、Cron 与独立鉴权的 Webhook；通知可选飞书应用、飞书群机器人或 HTTP 目标。先保存和预览，再启用计划。
 
@@ -137,3 +137,5 @@ npm --prefix frontend run build
 | `docs` | 中文架构、模块、详细设计、流程、时序与验收 |
 
 MIT License；复用部分的归属与许可见 [NOTICE](NOTICE) 和 [LICENSES/Cody.txt](LICENSES/Cody.txt)。
+
+多引擎、飞书 CLI 路径与账号切换的详细说明见 [引擎接入与首次配置](docs/engine-adapters.md)。Gemini 和 Trae 已通过受控协议测试，尚未在真实账号下验收。

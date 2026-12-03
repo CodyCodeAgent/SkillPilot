@@ -4,7 +4,6 @@ import hmac
 import importlib.metadata
 import json
 import logging
-import re
 import secrets
 import time
 from contextlib import asynccontextmanager
@@ -43,6 +42,16 @@ class Password(Payload):
 class Retry(Payload):
     confirmed_not_received: bool = False
     reason: str = Field(default="", max_length=500)
+
+
+class FeishuCLIConfig(Payload):
+    binary: str = Field(min_length=1, max_length=4096)
+    profile: str = Field(default="", max_length=120)
+
+
+class FeishuLogout(Payload):
+    expected_profile: str = Field(min_length=1, max_length=120)
+    expected_user: str = Field(min_length=1, max_length=200)
 
 
 class TestConnection(Payload):
@@ -115,27 +124,9 @@ def validate_connection(value: ConnectionInput, creating: bool):
             ):
                 raise Problem("INVALID_URL", "地址需为不含账号密码的 HTTP(S) URL")
     if kind == "engine":
-        if c.get("backend", "codex") != "codex":
-            raise Problem("ENGINE_NOT_SUPPORTED", "此引擎配置目前支持本机 Codex CLI")
-        if set(c) - {"backend", "codex_binary", "codex_home", "codex_profile"}:
-            raise Problem(
-                "INVALID_ENGINE_CONFIG",
-                "运行引擎仅配置程序、登录目录和 CLI Profile；工作目录和工具环境请在工作区配置",
-            )
-        for key in ("codex_binary", "codex_home"):
-            if c.get(key) is not None and (
-                not isinstance(c[key], str) or any(ch in c[key] for ch in ("\n", "\r", "\x00"))
-            ):
-                raise Problem("INVALID_CODEX_CONFIG", "Codex 路径需要单个可执行文件或目录，不能包含命令参数")
-        if c.get("codex_home") and not Path(c["codex_home"]).expanduser().is_dir():
-            raise Problem("CODEX_HOME_UNAVAILABLE", "Codex 登录目录不存在，请先在服务所在机器完成 CLI 登录")
-        if c.get("codex_profile") and (
-            not isinstance(c["codex_profile"], str)
-            or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}", c["codex_profile"])
-        ):
-            raise Problem(
-                "INVALID_CODEX_PROFILE", "Codex Profile 需要已有配置名称，仅支持英文、数字、连字符和下划线"
-            )
+        from .engines import validate
+
+        validate(c)
     if kind == "environment":
         if c.get("allowed_tools") is not None and set(c["allowed_tools"]) - set(
             DEFAULT_TOOLS + ["mcp_call", "mcp_list_tools"]
@@ -449,6 +440,14 @@ def create_app(settings: Settings | None = None, workers=True):
     async def feishu_target(value: FeishuTarget):
         return await runtime.feishu.target(value.chat_id, value.cursor)
 
+    @app.put(API + "/notifications/feishu/connection")
+    async def configure_feishu(value: FeishuCLIConfig):
+        return await runtime.feishu.configure(value.binary, value.profile)
+
+    @app.post(API + "/notifications/feishu/logout")
+    async def logout_feishu(value: FeishuLogout):
+        return await runtime.feishu.logout(value.expected_profile, value.expected_user)
+
     @app.post(API + "/notifications/feishu/login")
     async def feishu_login(request: Request):
         return await runtime.feishu.start_login(request.state.session["token_hash"])
@@ -486,7 +485,14 @@ def create_app(settings: Settings | None = None, workers=True):
         target = await runtime.vault.get(connection_id, reveal=True)
         if not value.send:
             if target["kind"] == "engine":
-                return {"status": "checked", "codex": await runtime.codex_status(config=target["config"])}
+                from .engines import probe
+
+                checked = (
+                    (await runtime.codex_status(config=target["config"]))
+                    if target["config"].get("backend", "codex") == "codex"
+                    else await probe(target["config"])
+                )
+                return {"status": "checked", "engine": checked, "codex": checked}
             return {"status": "configured", "message": "配置可读取；尚未向外部发送请求"}
         if target["kind"] not in {"feishu_app", "feishu_webhook"}:
             raise Problem("TEST_NOT_SUPPORTED", "此入口仅支持向已配置飞书目标发送测试卡片")
@@ -494,6 +500,7 @@ def create_app(settings: Settings | None = None, workers=True):
             target,
             {
                 "title": APP_NAME + " 联调测试",
+                "status": "test",
                 "body": "这是一张由工作台显式触发的测试卡片。",
                 "warnings": [],
                 "run_id": "connection-test",
@@ -538,6 +545,27 @@ def create_app(settings: Settings | None = None, workers=True):
     @app.post(API + "/runtimes/codex/check")
     async def check_codex():
         return await runtime.codex_status(refresh=True)
+
+    @app.post(API + "/runtimes/check")
+    async def check_engine(value: ConnectionInput):
+        if value.kind != "engine":
+            raise Problem("CONNECTION_KIND", "此入口只检查运行引擎")
+        validate_connection(value, True)
+        from .engines import probe
+
+        return await probe(value.config)
+
+    @app.get(API + "/runtimes")
+    async def discover_engines():
+        import asyncio
+
+        from .engines import probe
+
+        configs = [
+            {"backend": backend, **({"binary": settings.codex_binary} if backend == "codex" else {})}
+            for backend in ("codex", "gemini", "trae")
+        ]
+        return {"items": await asyncio.gather(*(probe(config) for config in configs))}
 
     static = Path(__file__).parent / "static"
     if static.exists():

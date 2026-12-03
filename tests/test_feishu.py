@@ -31,6 +31,8 @@ if '--profile' in args:
 def emit(value):print(json.dumps(value))
 if args[:2]==['auth','status']:
     emit({'appId':state['app_id'],'identities':{'bot':{'appName':'日报助手','openId':'ou_test_bot','verified':True,'status':'ready'},'user':{'userName':'测试用户' if state['logged_in'] else None,'openId':'ou_test_user','verified':state['logged_in'],'status':'ready' if state['logged_in'] else 'not_logged_in','access_token':'synthetic-token-not-for-browser','refresh_token':'synthetic-refresh-not-for-browser'}}})
+elif args[:2]==['auth','logout']:
+    state['logged_in']=False;state_path.write_text(json.dumps(state));emit({'loggedOut':True})
 elif args[:1]==['whoami']:emit({'profile':'test-profile','appId':state['app_id']})
 elif args[:2]==['im','+chat-list']:
     if state.get('groups_denied'):
@@ -133,6 +135,10 @@ async def test_cli_delivery_uses_bot_receipt_and_rejects_sender_drift(runtime, f
     assert status == "sent" and receipt["message_id"] == "om_test_receipt"
     sent = lark_cli.parent / "last-send.json"
     args = json.loads(sent.read_text())
+    assert args[args.index("--msg-type") + 1] == "interactive"
+    content = json.loads(args[args.index("--content") + 1])
+    assert content["header"]["title"]["content"] == "测试报告"
+    assert any(e["tag"] == "markdown" for e in content["elements"])
     assert args[args.index("--as") + 1] == "bot"
     assert args[args.index("--chat-id") + 1] == "oc_test_group"
     assert args[args.index("--idempotency-key") + 1] == "stable-test-key"
@@ -217,3 +223,92 @@ async def test_run_destination_uses_pinned_metadata_and_never_credentials(runtim
     assert detail["notification_targets"][0]["config"]["chat_name"] == "通知联调测试群"
     assert detail["deliveries"][0]["target_id"] == target["id"]
     assert "synthetic-secret" not in json.dumps(detail)
+
+
+async def test_logout_preserves_bot_and_pinned_targets_and_invalidates_pending(feishu):
+    target = await feishu.target("oc_test_group")
+    session = await feishu.start_login("owner")
+    with pytest.raises(Problem, match="身份已变化"):
+        await feishu.logout("test-profile", "other-user")
+    status = await feishu.logout("test-profile", "ou_test_user")
+    assert not status["user"]["verified"] and status["bot"]["verified"]
+    assert await feishu.vault.get(target["id"]) == target
+    with pytest.raises(Problem, match="已过期"):
+        feishu.login_session(session["id"], "owner")
+    new_session = await feishu.start_login("owner")
+    assert (await feishu.complete_login(new_session["id"], "owner"))["user"]["verified"]
+
+
+async def test_feishu_cli_configuration_survives_new_instance(runtime, feishu, lark_cli):
+    from codyautomation.feishu import Feishu
+
+    status = await feishu.configure(str(lark_cli), "test-profile")
+    assert status["user"]["verified"]
+    fresh = Feishu(runtime.settings, runtime.vault)
+    assert await fresh.configuration() == {"binary": str(lark_cli), "profile": "test-profile"}
+    missing = await fresh.configure(str(lark_cli.parent / "missing"), "")
+    assert not missing["installed"]
+    recovered = await fresh.configure(str(lark_cli), "test-profile")
+    assert recovered["bot"]["verified"]
+
+
+def test_new_engine_and_feishu_configuration_endpoints_are_authenticated(tmp_path, lark_cli):
+    from codyautomation.api import create_app
+    from fastapi.testclient import TestClient
+
+    settings = Settings(
+        data_dir=tmp_path / "web-data", key_path=tmp_path / "web-key", lark_binary=str(lark_cli)
+    )
+    with TestClient(create_app(settings, workers=False)) as client:
+        paths = ["/api/v1/runtimes", "/api/v1/notifications/feishu/status"]
+        assert all(client.get(path).status_code == 401 for path in paths)
+        login = client.post(
+            "/api/v1/auth/login",
+            json={
+                "username": "admin",
+                "password": (settings.data_dir / "initial-password").read_text().strip(),
+            },
+        ).json()
+        body = {"binary": str(lark_cli), "profile": "test-profile"}
+        assert client.put("/api/v1/notifications/feishu/connection", json=body).status_code == 403
+        assert (
+            client.post(
+                "/api/v1/notifications/feishu/logout",
+                json={"expected_profile": "test-profile", "expected_user": "ou_test_user"},
+            ).status_code
+            == 403
+        )
+        client.headers["X-CSRF-Token"] = login["csrf_token"]
+        client.post("/api/v1/auth/password", json={"password": "Only-Isolated-Test-Password-2026"})
+        configured = client.put("/api/v1/notifications/feishu/connection", json=body)
+        assert configured.status_code == 200 and configured.json()["connection"] == body
+        assert (
+            client.post(
+                "/api/v1/notifications/feishu/logout",
+                json={"expected_profile": "test-profile", "expected_user": "wrong-user"},
+            ).status_code
+            == 409
+        )
+        assert (
+            client.post(
+                "/api/v1/notifications/feishu/logout",
+                json={"expected_profile": "test-profile", "expected_user": "ou_test_user"},
+            ).json()["user"]["verified"]
+            is False
+        )
+        checked = client.post(
+            "/api/v1/runtimes/check",
+            json={
+                "name": "指定 Gemini",
+                "kind": "engine",
+                "config": {"backend": "gemini", "binary": str(tmp_path / "missing")},
+            },
+        )
+        assert checked.status_code == 200 and not checked.json()["installed"]
+        assert (
+            client.post(
+                "/api/v1/runtimes/check",
+                json={"name": "无效引擎", "kind": "engine", "config": {"backend": []}},
+            ).status_code
+            == 422
+        )

@@ -54,7 +54,9 @@ class Runtime:
 
         if config is not None:
             return await asyncio.to_thread(
-                probe, config.get("codex_binary") or self.settings.codex_binary, config
+                probe,
+                config.get("binary") or config.get("codex_binary") or self.settings.codex_binary,
+                config,
             )
         if refresh or self._codex_probe is None or time.monotonic() - self._codex_checked_at > 30:
             self._codex_probe = await asyncio.to_thread(probe, self.settings.codex_binary)
@@ -184,6 +186,9 @@ class Runtime:
                     engine = await self.vault.get(ref["id"], ref["revision"], reveal=True)
                     environment.update(engine["config"])
                 environment["codex_binary"] = environment.get("codex_binary") or self.settings.codex_binary
+                environment["backend"] = backend
+                if backend != "codex":
+                    environment.pop("codex_binary", None)
                 environment["codex_sandbox"] = value.get("codex_sandbox", "read-only")
             await self.store.write(
                 lambda db: event(

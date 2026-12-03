@@ -27,14 +27,54 @@ class Feishu:
         self.checked_at = 0
         self.login_lock = asyncio.Lock()
 
+    async def configuration(self):
+        row = await self.vault.store.read(
+            lambda db: db.execute("SELECT value FROM settings WHERE key='feishu_cli'").fetchone()
+        )
+        return (
+            json.loads(row["value"])
+            if row
+            else {"binary": self.settings.lark_binary, "profile": self.settings.lark_profile or ""}
+        )
+
+    async def configure(self, binary, profile):
+        if not binary or len(binary) > 4096 or any(ch in binary for ch in ("\n", "\r", "\x00")):
+            raise Problem("INVALID_LARK_BINARY", "请填写飞书 CLI 程序路径，不要填写整条命令")
+        if profile and not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,119}", profile):
+            raise Problem("INVALID_LARK_PROFILE", "飞书配置档名称无效")
+        async with self.login_lock:
+            value = {"binary": binary, "profile": profile}
+            await self.vault.store.write(
+                lambda db: db.execute(
+                    "INSERT INTO settings(key,value) VALUES('feishu_cli',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                    (json.dumps(value),),
+                )
+            )
+            self.pending.clear()
+            self.cache = None
+        return await self.status(refresh=True)
+
+    async def logout(self, expected_profile, expected_user):
+        async with self.login_lock:
+            status = await self.status(refresh=True)
+            if status["profile"] != expected_profile or status["user"]["open_id"] != expected_user:
+                raise Problem("FEISHU_IDENTITY_CHANGED", "当前身份已变化，请刷新后再退出", 409)
+            raw, code = await self.command(["auth", "logout", "--json"], profile=expected_profile)
+            if self.data(raw, code).get("loggedOut") is not True:
+                raise Problem("FEISHU_LOGOUT_UNCONFIRMED", "飞书未确认退出，请刷新身份后核对")
+            self.pending.clear()
+            self.cache = None
+            return await self.status(refresh=True)
+
     async def command(self, args, *, profile=None, timeout=20):
-        executable = shutil.which(os.path.expanduser(self.settings.lark_binary))
+        connection = await self.configuration()
+        executable = shutil.which(os.path.expanduser(connection["binary"]))
         if not executable:
             raise Problem(
                 "LARK_CLI_UNAVAILABLE",
                 "尚未安装飞书 CLI；可先接入群 Webhook，或在后端机器安装并配置 lark-cli",
             )
-        profile = profile or self.settings.lark_profile
+        profile = profile or connection["profile"] or None
         if profile and not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,119}", profile):
             raise Problem("INVALID_LARK_PROFILE", "飞书配置档名称无效")
         proc = await asyncio.create_subprocess_exec(
@@ -84,9 +124,11 @@ class Feishu:
     async def status(self, refresh=False, profile=None):
         if not profile and not refresh and self.cache and time.monotonic() - self.checked_at < 30:
             return self.cache
-        installed = bool(shutil.which(os.path.expanduser(self.settings.lark_binary)))
+        connection = await self.configuration()
+        installed = bool(shutil.which(os.path.expanduser(connection["binary"])))
         value = {
             "installed": installed,
+            "connection": connection,
             "configured": False,
             "app_id": None,
             "profile": profile,
@@ -102,7 +144,7 @@ class Feishu:
                 identities = raw.get("identities", {})
                 value.update(
                     app_id=raw.get("appId"),
-                    profile=who.get("profile") or profile or self.settings.lark_profile,
+                    profile=who.get("profile") or profile or connection["profile"],
                     configured=bool(raw.get("appId")),
                 )
                 for kind, name in [("user", "userName"), ("bot", "appName")]:
@@ -209,7 +251,7 @@ class Feishu:
             ):
                 raise Problem("FEISHU_INVALID_LOGIN", "飞书未返回可信的授权地址")
             # Generate QR from the exact opaque URL; never return device_code or tokens to the browser.
-            executable = shutil.which(os.path.expanduser(self.settings.lark_binary))
+            executable = shutil.which(os.path.expanduser((await self.configuration())["binary"]))
             with tempfile.TemporaryDirectory(prefix="feishu-qr-", dir=self.settings.data_dir) as folder:
                 proc = await asyncio.create_subprocess_exec(
                     executable,
@@ -260,6 +302,10 @@ class Feishu:
         return session
 
     async def complete_login(self, session_id, owner):
+        async with self.login_lock:
+            return await self._complete_login(session_id, owner)
+
+    async def _complete_login(self, session_id, owner):
         session = self.login_session(session_id, owner)
         if session["lock"].locked():
             raise Problem("LOGIN_CHECKING", "正在校验授权，请稍候", 409)

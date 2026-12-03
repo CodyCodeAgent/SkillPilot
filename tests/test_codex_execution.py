@@ -24,6 +24,8 @@ from pathlib import Path
 args=sys.argv[1:]
 if args==['--version']:
     print('codex-cli controlled-test'); sys.exit(0)
+if args==['exec','--help']:
+    print('--json --output-schema --sandbox');sys.exit(0)
 if args==['login','status']:
     print('Logged in using ChatGPT'); sys.exit(0)
 assert '--dangerously-bypass-approvals-and-sandbox' not in args

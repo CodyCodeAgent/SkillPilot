@@ -1915,3 +1915,30 @@ button[hidden] {
   .channel-empty { padding: 23px 16px; }
   .channel-actions button { white-space: normal; }
 }
+
+.engine-first-use{display:flex;gap:16px;align-items:center;padding:14px 0 22px;color:var(--muted,#526d79);font-size:14px}
+.engine-first-use strong{color:var(--ink,#17262c)}
+.engine-status{font-size:12px;font-weight:400;margin-left:10px;color:#805a28}
+.engine-status.available{color:#08756f}
+.engine-fields{display:grid;gap:20px}
+.engine-fields label{display:grid;gap:8px;font-weight:600}
+.engine-fields small{font-weight:400;color:var(--muted,#526d79);line-height:1.65}
+.engine-check{display:flex;gap:14px;align-items:center;font-size:14px;line-height:1.6}
+.engine-check button{flex-shrink:0}
+.feishu-connection-form{display:grid;grid-template-columns:2fr 1fr auto;align-items:end;gap:16px;margin:18px 0}
+.feishu-connection-form label{display:grid;gap:8px;font-size:14px;font-weight:600}
+.feishu-account-actions{display:flex;gap:14px;align-items:center}
+.feishu-logout-confirm{padding:20px 0;margin-top:16px;background:#fff8ed}
+.feishu-logout-confirm p{margin:10px 16px;line-height:1.7}
+.feishu-logout-confirm strong,.feishu-logout-confirm .channel-actions{margin-left:16px}
+
+.engine-fields input,.engine-fields select{font-weight:400}
+
+.engine-discovery .connection-row{padding:18px;gap:16px}
+.channel-identities span.identity-pending{color:#805a28}
+.saved-engine-check{color:#526d79;font-size:12px}
+.engine-discovery .connection-row{border:0;box-shadow:none;background:transparent;border-radius:0;padding:14px 0}
+.system-panel p,.system-panel small{color:#52616b;opacity:1}
+
+.run-context{margin-bottom:22px}.run-context strong{font-size:17px}.run-context p{display:flex;align-items:center;gap:7px;color:#52616b;font-size:13px;line-height:1.7;margin-top:10px}.run-context span{overflow-wrap:anywhere}
+.run-context p{display:block}.run-context svg{vertical-align:middle;margin-right:7px}

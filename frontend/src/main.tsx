@@ -26,6 +26,7 @@ import {
 import ReactMarkdown from "react-markdown";
 import { SystemGuide } from "./SystemGuide";
 import { NotificationChannels, FeishuDestinationPicker, destinationLabel } from "./FeishuChannel";
+import { EngineDiscovery, EngineFields, engineNames } from "./EngineSetup";
 import "./style.css";
 
 type Obj = Record<string, any>;
@@ -61,7 +62,7 @@ const labels: Obj = {
 const kinds: Obj = {
   model: "模型服务",
   environment: "工作区",
-  engine: "Codex 运行引擎",
+  engine: "Agent 运行引擎",
   feishu_webhook: "飞书群机器人",
   feishu_app: "飞书应用机器人",
   http: "结果 Webhook",
@@ -241,6 +242,11 @@ function App() {
   const [retry, setRetry] = useState<Obj | null>(null);
   const [busy, setBusy] = useState(false);
   const [filter, setFilter] = useState("");
+  function newDraft() {
+    const engine = connections.find((c) => c.kind === "engine");
+    const draft = blankTask(engine?.config.backend || (settings.codex?.installed ? "codex" : "cody"));
+    return { ...draft, engine_ref: engine ? { id: engine.id, revision: engine.revision } : null };
+  }
   function targetCreated(value: Obj) {
     setConnections((existing) => [...existing.filter((c) => c.id !== value.id), value]);
   }
@@ -458,9 +464,7 @@ function App() {
                 className="primary"
                 onClick={() =>
                   setTaskEditor({
-                    definition: blankTask(
-                      settings.codex?.installed ? "codex" : "cody",
-                    ),
+                    definition: newDraft(),
                   })
                 }
               >
@@ -493,21 +497,20 @@ function App() {
         {page === "system" && <SystemGuide onNavigate={navigate} />}
         {page === "tasks" && (
           <>
-            {!connections.some((c) => c.kind === "model") &&
+            {!connections.some((c) => ["model", "engine"].includes(c.kind)) &&
               !settings.codex?.logged_in && (
                 <div className="setup-strip">
                   <Bot size={24} />
                   <div>
-                    <strong>选择已登录的 Codex，或连接模型服务</strong>
+                    <strong>先选择运行引擎，或连接模型 API</strong>
                     <p>
-                      本机 Codex 可以复用 CLI 登录；Cody SDK 使用模型 API
-                      Key。两种方式都由 Agent 按 Skill 完成任务。
+                      Codex、Gemini、Trae 可以复用各自 CLI 登录，也可填写 API Key；先配置引擎与工作区，再选择 Skill。
                     </p>
                   </div>
                   <Button
-                    onClick={() => setConnectionEditor({ kind: "model" })}
+                    onClick={() => navigate("settings")}
                   >
-                    配置模型
+                    开始配置
                     <ArrowRight size={16} />
                   </Button>
                 </div>
@@ -534,9 +537,7 @@ function App() {
                     className="primary"
                     onClick={() =>
                       setTaskEditor({
-                        definition: blankTask(
-                          settings.codex?.installed ? "codex" : "cody",
-                        ),
+                        definition: newDraft(),
                       })
                     }
                   >
@@ -694,9 +695,7 @@ function App() {
                       onClick={() =>
                         setTaskEditor({
                           definition: {
-                            ...blankTask(
-                              settings.codex?.installed ? "codex" : "cody",
-                            ),
+                            ...newDraft(),
                             name: s.manifest.display_name,
                             skill_name: s.name,
                           },
@@ -776,61 +775,42 @@ function App() {
           ))}
         {page === "settings" && (
           <>
+            <EngineDiscovery request={api} onAdd={setConnectionEditor} />
             <div className="section-title">
               <div>
-                <h2>本机 Codex CLI</h2>
+                <h2>已保存的引擎</h2>
                 <p>
-                  复用运行后台的系统账号已登录的 Codex，无需在这里填写 API Key。
+                  保存 Codex、Gemini、Trae 或自定义 Agent 的路径与配置，任务按需选用。
                 </p>
               </div>
-              <Button
-                onClick={async () => {
-                  try {
-                    const value = await api(
-                      "/runtimes/codex/check",
-                      "POST",
-                      {},
-                    );
-                    setSettings({ ...settings, codex: value });
-                    setNotice(value.message);
-                  } catch (e: any) {
-                    setError(e.message);
-                  }
-                }}
-              >
-                检查 Codex
+              <Button onClick={() => setConnectionEditor({ kind: "engine" })}>
+                <Plus size={16} />
+                添加运行引擎
               </Button>
             </div>
-            <div className="default-environment">
-              <Terminal size={23} />
-              <div>
-                <strong>
-                  {settings.codex?.logged_in
-                    ? "已检测到 Codex 登录"
-                    : settings.codex?.installed
-                      ? "Codex 已安装，尚未检测到登录"
-                      : "尚未找到 Codex CLI"}
-                </strong>
-                <p>
-                  {settings.codex?.binary ||
-                    "默认从 PATH 查找 codex，可在运行环境中指定绝对路径。"}
-                </p>
-                <small>
-                  {settings.codex?.version}
-                  {settings.codex?.auth === "chatgpt"
-                    ? " · ChatGPT 登录"
-                    : ""}{" "}
-                  · 实际执行受账号额度与 CLI
-                  策略限制。首次使用请在后台所在机器运行 codex login。
-                </small>
-              </div>
-            </div>
+            <ConnectionList
+              values={connections.filter((c) => c.kind === "engine")}
+              onEdit={setConnectionEditor}
+              empty="可使用默认 CLI，或从上方选择并保存引擎配置。"
+              onCheck={async (c: Obj) => {
+                try {
+                  const v = await api(
+                    "/connections/" + c.id + "/test",
+                    "POST",
+                    {},
+                  );
+                  setNotice(v.engine.message);
+                  return v.engine;
+                } catch (e: any) {
+                  setError(e.message);
+                }
+              }}
+            />
             <div className="section-title">
               <div>
-                <h2>模型服务 · Cody SDK</h2>
+                <h2>模型 API</h2>
                 <p>
-                  使用 API Key 运行 Cody Agent；选择 Codex CLI
-                  的任务不需要配置这一项。
+                  填写兼容服务的 API Key、模型名和地址；使用 CLI 已有登录的任务不需要配置这一项。
                 </p>
               </div>
               <Button onClick={() => setConnectionEditor({ kind: "model" })}>
@@ -842,35 +822,6 @@ function App() {
               values={connections.filter((c) => c.kind === "model")}
               onEdit={setConnectionEditor}
               empty="尚未配置模型。添加兼容服务的 API Key、模型名和地址。"
-            />
-            <div className="section-title">
-              <div>
-                <h2>指定运行引擎</h2>
-                <p>
-                  可保存多套 Codex 程序路径、登录目录和 Profile，任务按需选用。
-                </p>
-              </div>
-              <Button onClick={() => setConnectionEditor({ kind: "engine" })}>
-                <Plus size={16} />
-                添加运行引擎
-              </Button>
-            </div>
-            <ConnectionList
-              values={connections.filter((c) => c.kind === "engine")}
-              onEdit={setConnectionEditor}
-              empty="默认使用上方检测到的本机 Codex；需要其他位置时添加运行引擎。"
-              onCheck={async (c: Obj) => {
-                try {
-                  const v = await api(
-                    "/connections/" + c.id + "/test",
-                    "POST",
-                    {},
-                  );
-                  setNotice(v.codex.message);
-                } catch (e: any) {
-                  setError(e.message);
-                }
-              }}
             />
             <div className="section-title">
               <div>
@@ -1483,7 +1434,7 @@ function TaskEditor({
                 );
                 setV({
                   ...v,
-                  executor: e.target.value === "cody" ? "cody" : "codex",
+                  executor: engine ? engine.config.backend || "codex" : e.target.value,
                   engine_ref: engine
                     ? { id: engine.id, revision: engine.revision }
                     : null,
@@ -1492,26 +1443,27 @@ function TaskEditor({
               }}
             >
               <option value="codex">本机 Codex CLI · 默认登录</option>
+              <option value="gemini">本机 Gemini CLI · 默认配置</option>
+              <option value="trae">本机 Trae CLI 2.0 · 默认配置</option>
               {connections
                 .filter((c: Obj) => c.kind === "engine")
                 .map((c: Obj) => (
                   <option key={c.id} value={"engine:" + c.id}>
-                    {c.name}
+                    {c.name} · {engineNames[c.config.backend || "codex"]}
                   </option>
                 ))}
-              <option value="cody">Cody SDK · 使用模型 API Key</option>
+              <option value="cody">模型 API · 使用 API Key</option>
             </select>
           </Field>
-          {v.executor === "codex" && (
+          {v.executor !== "cody" && (
             <>
               <div className="callout">
-                复用 Codex CLI 的登录和模型配置，不需要填写 API Key。
-                {codex?.logged_in
-                  ? "已检测到默认 CLI 登录。"
-                  : "请先完成 CLI 登录，或在运行引擎中指定已登录的 Codex 位置。"}
+                使用 {engineNames[v.executor] || "Agent"} 的登录与工具配置；在后台机器完成登录后，通过预览验证。
+                {v.executor === "gemini" && "只读使用 Plan 模式，可写使用 auto_edit；需要审批的工具不会自动放行，不等同于 Codex 文件沙箱。"}
+                {v.executor === "custom" && "自定义程序需实现系统说明中的 JSON 协议，并自行落实任务权限。"}
               </div>
               <Field
-                label="Codex 执行权限"
+                label="Agent 执行权限"
                 hint="后台不弹交互确认；超出所选权限的操作会失败，不会自动扩大权限。"
               >
                 <select
@@ -1558,8 +1510,8 @@ function TaskEditor({
             <Field
               label="工作区"
               hint={
-                v.executor === "codex"
-                  ? "使用所选工作目录与 Codex 位置；工具、MCP 和文件访问由 Codex 自身配置及沙箱管理。SDK 工具勾选不适用于 Codex。"
+                v.executor !== "cody"
+                  ? "使用所选工作目录；工具与 MCP 由该 Agent 自身配置管理，SDK 工具勾选不适用于 CLI。"
                   : "工具同时受 Skill 和环境限制；在环境中勾选工具，不会扩大 Skill 的工具范围。"
               }
             >
@@ -1917,6 +1869,8 @@ function SkillEditor({ value, saving, onSave, onClose }: any) {
 }
 
 function ConnectionList({ values, onEdit, empty, onTest, onCheck }: any) {
+  const [checks, setChecks] = useState<Obj>({});
+  const [checking, setChecking] = useState("");
   return (
     <div className="connection-list">
       {values.map((c: Obj) => (
@@ -1924,7 +1878,7 @@ function ConnectionList({ values, onEdit, empty, onTest, onCheck }: any) {
           <span className="connection-icon">
             {c.kind === "model" ? (
               <Bot size={22} />
-            ) : c.kind === "environment" ? (
+            ) : ["environment", "engine"].includes(c.kind) ? (
               <Terminal size={22} />
             ) : (
               <Bell size={22} />
@@ -1933,16 +1887,18 @@ function ConnectionList({ values, onEdit, empty, onTest, onCheck }: any) {
           <div>
             <strong>{c.name}</strong>
             <p>
-              {kinds[c.kind]}
+              {c.kind === "engine" ? engineNames[c.config.backend || "codex"] : kinds[c.kind]}
+              {c.kind === "engine" ? " · " + (c.config.binary || c.config.codex_binary || "默认路径") : ""}
               {c.config.model ? " · " + c.config.model : ""}
               {c.config.chat_id ? " · " + c.config.chat_id : ""}
             </p>
+            {onCheck && <p className="saved-engine-check" role="status">{checks[c.id]?.message || "此配置尚未检查；上方检测仅针对默认路径。"}</p>}
             <small>
-              修订 {c.revision} · 凭据已配置 {c.configured_fields.length} 项
+              修订 {c.revision} · {c.kind === "engine" ? "登录与工具配置由 Agent 管理" : `凭据已配置 ${c.configured_fields.length} 项`}
             </small>
           </div>
           <div className="row-actions">
-            {onCheck && <button onClick={() => onCheck(c)}>检查引擎</button>}
+            {onCheck && <button disabled={checking === c.id} onClick={async () => { setChecking(c.id); try { const value = await onCheck(c); if (value) setChecks((old) => ({ ...old, [c.id]: value })); } finally { setChecking(""); } }}>{checking === c.id ? "正在检查…" : "检查引擎"}</button>}
             {onTest && ["feishu_app", "feishu_webhook"].includes(c.kind) && (
               <button onClick={() => onTest(c)}>发送测试卡片</button>
             )}
@@ -2002,7 +1958,7 @@ function ConnectionEditor({ value, settings, saving, onClose, onSave }: any) {
                 : kind === "environment"
                   ? "本机业务工具环境"
                   : kind === "engine"
-                    ? "我的本机 Codex"
+                    ? "我的运行引擎"
                     : "飞书测试群"
             }
             required
@@ -2062,43 +2018,7 @@ function ConnectionEditor({ value, settings, saving, onClose, onSave }: any) {
             </Field>
           </>
         )}
-        {kind === "engine" && (
-          <>
-            <div className="callout">
-              运行引擎与工作区分开配置。这里只指定当前服务机器上的
-              Codex；登录凭据由 CLI 管理，不上传或复制到平台。
-            </div>
-            <Field
-              label="Codex 程序路径"
-              hint="留空从服务进程 PATH 查找 codex；也可填写可执行文件的绝对路径，不要填写整条命令。"
-            >
-              <input
-                value={c.codex_binary || ""}
-                placeholder="codex"
-                onChange={(e) => set("codex_binary", e.target.value)}
-              />
-            </Field>
-            <Field
-              label="Codex 登录目录（可选）"
-              hint="对应 CODEX_HOME；留空沿用服务账号已有配置。这里填目录路径，不填写 Token。"
-            >
-              <input
-                value={c.codex_home || ""}
-                placeholder="~/.codex"
-                onChange={(e) => set("codex_home", e.target.value)}
-              />
-            </Field>
-            <Field
-              label="Codex Profile（可选）"
-              hint="使用 CLI 已配置的 Profile；模型与 MCP 使用该配置，留空沿用默认值。"
-            >
-              <input
-                value={c.codex_profile || ""}
-                onChange={(e) => set("codex_profile", e.target.value)}
-              />
-            </Field>
-          </>
-        )}
+        {kind === "engine" && <EngineFields config={c} onChange={setC} request={api} />}
         {["feishu_webhook", "http"].includes(kind) && (
           <Field
             label={
@@ -2333,6 +2253,10 @@ function RunDetail({ id, onClose, onCancel, onEditTask }: any) {
         </div>
       ) : (
         <>
+          <div className="run-context">
+            <strong>{r.definition.name}</strong>
+            <p><Terminal size={15} />{engineNames[r.definition.executor] || "模型 API"} · 工作区：<span>{events.find((event) => event.event_type === "agent.started")?.payload.workdir || "等待 Agent 启动后显示实际目录"}</span></p>
+          </div>
           <div className="run-meta">
             <Badge status={r.status} />
             <span>

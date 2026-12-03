@@ -20,7 +20,7 @@
 
 | 验证 | 结果与证明范围 |
 | --- | --- |
-| Python 独立测试 | **53 passed in 21.98s**；覆盖原有 API、执行、调度、状态、投递与恢复，以及飞书身份脱敏、群成员目标与分页、扫码会话归属/过期、CLI 回收与输出上限、发送身份固定、回执未知和历史目标修订 |
+| Python 独立测试 | **73 passed in 28.66s**；覆盖原有 API、执行、调度、状态、投递与恢复，以及飞书身份脱敏、群成员目标与分页、扫码会话归属/过期、CLI 回收与输出上限、发送身份固定、回执未知和历史目标修订 |
 | 公开 SDK 与实际工具 | 三项执行集成测试实际启动 Cody SDK 与 Agent 子进程；受控本地模型要求 Agent 加载 Skill 后调用脚本，脚本读取实际测试文件。修改文件后实际读取 11 条，结果与工具轨迹一致 |
 | Codex CLI 受控测试 | 支持带空格的自定义程序路径、独立登录目录、无 SDK/Key 执行、实际读取 5 条记录、故障输出拒绝、取消与子进程清理、旧 SDK 任务字段兼容与状态代次；核对私有 context_file 内容与权限，最终结果产生前已收到真实工具进度且不重复计数 |
 | 真实本机 Codex | CLI 0.170.0，ChatGPT 登录，无 model_ref/API Key；运行 run_812327b48c8242f8927f476ae7ece20c 在 56.38 秒完成，实际读取 SKILL.md 和隔离样例 notes.md，随机校验码匹配，记录 3 次真实命令操作，平台通知 0 条 |
@@ -81,7 +81,7 @@ scripts/package_smoke.py 验证：已安装服务启动、打包的 JS/CSS 实�
 
 ## 系统说明页验证
 
-说明内容对照当前 TaskDefinition、运行环境、Codex/Cody 适配与投递代码核验，明确 Gemini 适配、统一工具目录和个人飞书 OAuth 尚未实现。没有将 Cody SDK 的工具勾选解释成 Codex 的权限边界。站点入口为 /#system，登录后也可从侧栏进入。
+系统说明初版对照当时 TaskDefinition、运行环境、Codex/Cody 适配与投递代码核验；当时 Gemini 适配、统一工具目录和个人飞书 OAuth 尚未实现。12 月 4 日增量支持范围见文末。没有将 Cody SDK 的工具勾选解释成 Codex 的权限边界。站点入口为 /#system，登录后也可从侧栏进入。
 
 独立只读视觉走查 /root/system_guide_visual_review 按存量界面扩展标准不打分。已处理手机全局导航入口不可见、Agent CLI 与业务 CLI 概念混淆两项问题，删除冗余范围提示；保留七个对象的用途/状态/配置入口结构。修正后由主执行者验证导航与窄屏，不将静态视觉评审当成功能验收。
 
@@ -98,3 +98,22 @@ UX 首次排队是隔离实例关闭执行循环所致，启用受控执行器�
 桌面脚本 scripts/feishu_browser_smoke.mjs，证据 .runtime/feishu-browser-evidence/；独立 UX 过程在 .runtime/reviews/feishu-ux/；真实只读记录在 .runtime/feishu-live-readonly.json。测试数据、账号凭据和二维码未纳入源码。
 
 试用实例已更新为 SkillPilot，并在无活动任务时备份数据库。此前已确认的测试群已保存为 CLI 通知目标，原监控任务保留手动触发并更新至修订 2；未启动新的真实 Run，Outbox 仍为 0，原超时 Run 的状态和定义未改动。实际桌面网页核对真实用户/Bot/群、任务目的地、原登录与系统说明均通过；证据为 .runtime/feishu-live-setup.json 和 .runtime/feishu-browser-evidence/live-result.json。真实个人重新扫码与真实飞书接收仍未验收。
+
+
+## 多引擎、飞书换号与卡片补齐（2026-12-04）
+
+- 通用引擎配置支持 Codex、Gemini、Trae CLI 2.0、自定义 JSON 标准输入输出程序；保留模型 API 与旧 Codex 连接字段。按类型处理启动参数、事件与结果，不把“程序存在”当作执行验收。
+- 新增受控真实子进程测试：Gemini/Trae/自定义程序读取隔离工作区文件并生成报告；核对配置目录、Profile、工具事件、异常结果拒绝、取消与后代清理。
+- 飞书 CLI 路径/Profile 在页面保存并读回；退出与换号保护当前身份，清除待扫码会话，Bot 和已保存目标保留。新增 API 会话/CSRF 与身份变化拒绝测试。
+- 飞书应用、CLI 和群 Webhook 均发送 interactive 卡片。完成卡片包含任务名、完成状态、报告、数据提示与运行编号；受控 CLI 参数与 Webhook 消息体已断言。没有真实消息发送。
+- 隔离 8774 浏览器实际完成引擎路径检查、保存刷新、三类适配器预览报告、模拟飞书退出→扫码→读回和配置档保存。桌面 1440×900，无控制台异常和横向溢出；证据 .runtime/engine-browser-evidence/。使用现有兼容 Chromium 90 的 Playwright 1.28.1，测试 context 仅补标准 Object.hasOwn。
+- 本机没有 Gemini/Trae 可执行程序；它们的真实模型账号、额度与工具策略尚未实机验收。Trae 适配对象为官方 traecli exec，不包含 Trae IDE 启动器或 trae-agent 的 trae-cli run。自定义 Agent 必须实现所述协议。
+- 本轮不新增手机端适配或验收，不退出当前真实飞书登录，不重跑原失败任务。
+
+本轮独立评审：/root/engine_visual_review 与 /root/engine_ux_review。视觉走查未打分，发现待验证状态颜色、已保存配置检查反馈和扫码重复入口，已修正；UX 自主完成创建→保存读回→预览→启用→刷新，并恢复测试计划停用，未遇到主路径卡住。运行详情已补任务名称、引擎类型和实际工作目录。下载事件未被走查工具捕获，不能据此认定下载功能故障。
+
+最终桌面截图审计无控制台错误、横向溢出或可读性提示。本机旧 Chromium 缺少 checkVisibility，审计在 .runtime 内的工具副本保留原祖先/尺寸检查，仅在原生 API 存在时调用；未修改技能安装目录或产品代码。隔离卡片验收另外完成显式测试卡片和正式受控 Agent 结果卡片，核对 interactive、任务名、完成状态、绿色完成标题与模拟 message_id 回执。
+
+试用服务更新前备份并确认无活动运行/待投递；更新前后均为 3 条运行、1 条已有投递。只读浏览器确认 admin 登录、新引擎页面、飞书用户与 Bot 保留，真实退出、新任务和发送均为 0。本机 Gemini/Trae 显示未找到程序，不伪装为可运行。
+
+最终 wheel 已在独立控制层安装环境升级安装，并用新建数据目录完成首次登录改密、前端资源 HTTP 读取、三个 Skill、停服重启、备份和 pip check；确认未安装 Cody SDK 也能导入四类 CLI 适配器。测试未调用真实模型或发送消息。发行 wheel 中适配器源码与前端 index 已逐字节核对当前源码/构建产物，SHA256 保存在本机 .runtime/release-sha256.json。

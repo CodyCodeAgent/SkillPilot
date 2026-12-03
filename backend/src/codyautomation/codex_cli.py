@@ -16,8 +16,10 @@ def resolve_binary(value: str = "codex") -> str | None:
 def cli_environment(config: dict | None = None) -> dict:
     config = config or {}
     environment = {**os.environ, **config.get("env", {})}
-    if config.get("codex_home"):
-        environment["CODEX_HOME"] = str(Path(config["codex_home"]).expanduser().resolve())
+    if config.get("config_home") or config.get("codex_home"):
+        environment["CODEX_HOME"] = str(
+            Path(config.get("config_home") or config["codex_home"]).expanduser().resolve()
+        )
     return environment
 
 
@@ -43,7 +45,20 @@ def probe(binary="codex", config: dict | None = None):
             (line[:100] for line in version.stdout.splitlines() if line.startswith("codex")), "已安装"
         )
         login = subprocess.run(
-            [executable, "login", "status"], env=environment, capture_output=True, text=True, timeout=5
+            [
+                executable,
+                *(
+                    ["--profile", config.get("profile") or config.get("codex_profile")]
+                    if config and (config.get("profile") or config.get("codex_profile"))
+                    else []
+                ),
+                "login",
+                "status",
+            ],
+            env=environment,
+            capture_output=True,
+            text=True,
+            timeout=5,
         )
         result["logged_in"] = login.returncode == 0
         if result["logged_in"]:
