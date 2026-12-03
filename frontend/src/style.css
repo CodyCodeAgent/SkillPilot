@@ -1830,3 +1830,88 @@ button[hidden] {
 @media (max-width: 360px) {
   .sidebar .brand > div > span { display: none; }
 }
+
+.platform-account { display: flex; align-items: center; gap: 7px; width: 100%; padding-top: 8px; color: #435e68; }
+.brand > div > .mobile-platform-account { display: none; }
+.platform-account strong { font-weight: 600; }
+.feishu-channel { background: var(--paper); border: 1px solid var(--border); border-radius: 9px; padding: 24px; }
+.feishu-channel-head, .feishu-channel-head > div, .destination-picker-head { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
+.feishu-channel-head > div { justify-content: flex-start; }
+.feishu-channel h2 { margin: 0 0 4px; font-size: 19px; }
+.feishu-channel-head p, .destination-picker-head p { margin: 0; color: #58717b; font-size: 13px; line-height: 1.8; }
+.channel-symbol { display: grid; place-items: center; width: 42px; height: 42px; background: var(--teal-soft); color: var(--teal); border-radius: 10px; flex: none; }
+.channel-identities { display: grid; grid-template-columns: 1fr 1fr; gap: 20px 32px; margin-top: 23px; }
+.channel-identities > div { display: flex; align-items: flex-start; gap: 13px; min-width: 0; }
+.channel-identities > div > svg { color: #44766f; flex: none; margin-top: 6px; }
+.channel-identities > div > div { flex: 1; min-width: 0; }
+.channel-identities strong, .channel-identities small, .channel-identities span { display: block; }
+.channel-identities small { color: #5e747b; font-size: 12px; margin-bottom: 3px; }
+.channel-identities strong { font-size: 17px; font-weight: 600; overflow-wrap: anywhere; }
+.channel-identities span { font-size: 12px; color: #496d66; margin-top: 5px; }
+.channel-identities small.identity-id { font-size: 11px; color: #596f77; margin-top: 5px; overflow-wrap: anywhere; }
+.channel-identities button { font-size: 12px; margin-top: 2px; }
+.channel-loading { display: flex; gap: 9px; align-items: center; color: #526970; margin: 24px 0 0; }
+.channel-setup { padding-top: 18px; margin-top: 18px; border-top: 1px solid var(--border); }
+.channel-setup p, .channel-hint { color: #5b727b; font-size: 12px; line-height: 1.8; }
+.channel-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-top: 13px; }
+.feishu-login { display: grid; grid-template-columns: 208px minmax(0, 1fr); align-items: center; gap: 24px; margin-top: 24px; padding-top: 24px; border-top: 1px solid var(--border); }
+.feishu-login img { width: 208px; height: 208px; }
+.feishu-login h3 { margin: 0 0 10px; font-size: 16px; }
+.feishu-login p { color: #526970; line-height: 1.8; }
+.feishu-login a { color: var(--teal); overflow-wrap: anywhere; }
+.feishu-destination-picker { background: var(--paper); border: 1px solid #b9d5ce; border-radius: 9px; padding: 22px; margin: 0 0 20px; }
+.feishu-destination-picker .feishu-channel { padding: 0 0 21px; border: 0; border-bottom: 1px solid var(--border); border-radius: 0; margin-bottom: 21px; }
+.feishu-channel.compact .channel-identities { grid-template-columns: 1fr; }
+.destination-picker-head { align-items: start; margin-bottom: 17px; }
+.destination-picker-head h3 { margin: 0 0 5px; font-size: 16px; }
+.destination-search, .destination-group { display: block; font-size: 13px; font-weight: 550; color: #344e58; margin-top: 16px; }
+.destination-search input, .destination-group select { display: block; margin-top: 7px; font-weight: 400; }
+.channel-target-list { display: flex; flex-direction: column; gap: 11px; }
+.channel-target { display: flex; align-items: center; gap: 16px; background: var(--paper); border: 1px solid var(--border); border-radius: 8px; padding: 20px 22px; }
+.channel-target > svg { color: var(--teal); flex: none; }
+.channel-target > div:not(.row-actions) { flex: 1; min-width: 0; }
+.channel-target strong { font-weight: 600; overflow-wrap: anywhere; }
+.channel-target p { margin: 5px 0 3px; font-size: 13px; color: #47666f; overflow-wrap: anywhere; }
+.channel-target small { color: #5c737a; font-size: 12px; }
+.channel-empty { padding: 30px; display: flex; flex-direction: column; gap: 11px; align-items: center; text-align: center; background: white; border-radius: 8px; }
+.channel-empty > svg { color: #5d8179; }
+.channel-empty p { margin: 0; font-size: 13px; color: #58717b; }
+.channel-success { display: flex; gap: 8px; align-items: center; font-size: 13px; color: #256f5c; }
+.channel-advanced { margin-top: 26px; padding: 17px 0; border-top: 1px solid var(--border); }
+.channel-advanced summary { cursor: pointer; font-size: 13px; color: #45636b; }
+.channel-advanced p { font-size: 13px; color: #5b727b; line-height: 1.8; }
+.channel-test-confirm { padding: 20px; background: #eef5f2; border-radius: 8px; margin-top: 20px; }
+.channel-test-confirm p { font-size: 13px; color: #45636b; }
+.task-notification-summary { display: flex; gap: 12px; align-items: start; border-radius: 7px; padding: 15px; background: #eef3f5; margin: 10px 0 14px; }
+.task-notification-summary.configured { background: var(--teal-soft); }
+.task-notification-summary > svg { flex: none; color: #3b766e; margin-top: 2px; }
+.task-notification-summary strong { font-size: 13px; line-height: 1.8; overflow-wrap: anywhere; }
+.task-notification-summary p { font-size: 12px; color: #536f78; margin: 5px 0 0; line-height: 1.8; }
+.notification-picker-toggle { margin: 0 0 18px; }
+.task-table .task-destination { color: #426c65; max-width: 360px; white-space: normal; }
+.run-notification { padding: 16px 18px; margin: 15px 0 20px; border-radius: 7px; background: #edf5f2; }
+.run-notification > h3 { display: flex; align-items: center; gap: 8px; margin: 0 0 10px; font-size: 14px; color: #2b6257; }
+.run-notification p { font-size: 12px; color: #4a6c65; line-height: 1.8; margin: 6px 0 0; overflow-wrap: anywhere; }
+.run-notification-target > strong { font-size: 13px; overflow-wrap: anywhere; }
+.run-notification-target + .run-notification-target { margin-top: 16px; }
+.notification-receipt-state { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-top: 8px; font-size: 12px; color: #4d6a64; }
+@media (max-width: 1050px) {
+  .channel-identities { grid-template-columns: 1fr; }
+  .channel-target { flex-wrap: wrap; }
+  .channel-target .row-actions { margin-left: 35px; }
+}
+@media (max-width: 720px) {
+  .brand > div > .mobile-platform-account { display: block; margin-top: 4px; color: #4e6771; font-size: 11px; font-weight: 400; letter-spacing: 0; }
+  .feishu-channel, .feishu-destination-picker { padding: 18px 16px; }
+  .feishu-channel-head, .destination-picker-head { flex-wrap: wrap; gap: 14px; }
+  .channel-identities > div { flex-wrap: wrap; }
+  .channel-identities > div > div { min-width: 150px; }
+  .channel-identities > div > button { margin-left: 34px; }
+  .feishu-login { grid-template-columns: 1fr; gap: 16px; }
+  .feishu-login img { margin: 0 auto; }
+  .channel-target { display: grid; grid-template-columns: 24px minmax(0, 1fr); padding: 17px; gap: 8px 12px; align-items: start; }
+  .channel-target .row-actions { grid-column: 2; margin: 5px 0 0; gap: 12px; justify-content: flex-start; }
+  .destination-search input, .destination-group select { font-size: 16px; }
+  .channel-empty { padding: 23px 16px; }
+  .channel-actions button { white-space: normal; }
+}

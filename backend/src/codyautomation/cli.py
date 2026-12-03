@@ -112,7 +112,7 @@ def service(settings: Settings, action: str):
                 raise RuntimeError("服务路径包含 systemd 不支持的字符，请使用简单的绝对路径")
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(
-            "[Unit]\nDescription=CodyAutomation Agent Workbench\nAfter=network-online.target\n\n[Service]\n"
+            "[Unit]\nDescription=SkillPilot Agent Workbench\nAfter=network-online.target\n\n[Service]\n"
             + f'ExecStart="{binary}" --data-dir "{settings.data_dir}" --key-path "{settings.key_path}" serve --host {settings.host} --port {settings.port}\n'
             + "Restart=on-failure\nRestartSec=3\nKillMode=control-group\nTimeoutStopSec=15\nUMask=0077\n\n[Install]\nWantedBy=default.target\n"
         )

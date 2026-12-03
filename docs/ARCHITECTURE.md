@@ -1,4 +1,4 @@
-# CodyAutomation 整体架构
+# SkillPilot 整体架构
 
 更新：2026-12-03。以 Agent 加载并执行 Skill 为核心。
 

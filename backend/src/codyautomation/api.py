@@ -17,7 +17,7 @@ from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field
 
-from . import __version__
+from . import APP_NAME, __version__
 from .config import Settings
 from .domain import ConnectionInput, Problem, RunRequest, SkillPublish, TaskDefinition, TaskUpdate
 from .runtime import DEFAULT_TOOLS, Runtime
@@ -47,6 +47,11 @@ class Retry(Payload):
 
 class TestConnection(Payload):
     send: bool = False
+
+
+class FeishuTarget(Payload):
+    chat_id: str = Field(pattern=r"^oc_[A-Za-z0-9_]{3,128}$")
+    cursor: str = Field(default="", max_length=4096)
 
 
 class BodyLimit:
@@ -156,7 +161,7 @@ def create_app(settings: Settings | None = None, workers=True):
             await runtime.close()
 
     app = FastAPI(
-        title="CodyAutomation",
+        title=APP_NAME,
         version=__version__,
         lifespan=lifespan,
         docs_url=None,
@@ -248,7 +253,9 @@ def create_app(settings: Settings | None = None, workers=True):
         login_limits[client] = attempts
         token, csrf, must_change = await runtime.auth.login(value.username, value.password)
         login_limits.pop(client, None)
-        response = JSONResponse({"csrf_token": csrf, "must_change_password": must_change})
+        response = JSONResponse(
+            {"csrf_token": csrf, "must_change_password": must_change, "username": value.username}
+        )
         response.set_cookie(
             "automation_session",
             token,
@@ -264,6 +271,7 @@ def create_app(settings: Settings | None = None, workers=True):
         return {
             "csrf_token": request.state.session["csrf"],
             "must_change_password": bool(request.state.session["must_change"]),
+            "username": request.state.session["login"],
         }
 
     @app.post(API + "/auth/password")
@@ -429,6 +437,32 @@ def create_app(settings: Settings | None = None, workers=True):
             headers={"Content-Disposition": 'attachment; filename="report.md"'},
         )
 
+    @app.get(API + "/notifications/feishu/status")
+    async def feishu_status(refresh: bool = False):
+        return await runtime.feishu.status(refresh=refresh)
+
+    @app.get(API + "/notifications/feishu/groups")
+    async def feishu_groups(identity: str = "bot", cursor: str = ""):
+        return await runtime.feishu.groups(identity, cursor)
+
+    @app.post(API + "/notifications/feishu/targets", status_code=201)
+    async def feishu_target(value: FeishuTarget):
+        return await runtime.feishu.target(value.chat_id, value.cursor)
+
+    @app.post(API + "/notifications/feishu/login")
+    async def feishu_login(request: Request):
+        return await runtime.feishu.start_login(request.state.session["token_hash"])
+
+    @app.post(API + "/notifications/feishu/login/{session_id}/complete")
+    async def feishu_login_complete(session_id: str, request: Request):
+        return await runtime.feishu.complete_login(session_id, request.state.session["token_hash"])
+
+    @app.delete(API + "/notifications/feishu/login/{session_id}")
+    async def feishu_login_cancel(session_id: str, request: Request):
+        runtime.feishu.login_session(session_id, request.state.session["token_hash"])
+        runtime.feishu.pending.pop(session_id, None)
+        return {"cancelled": True}
+
     @app.get(API + "/connections")
     async def connections():
         return {"items": await runtime.vault.list()}
@@ -459,7 +493,7 @@ def create_app(settings: Settings | None = None, workers=True):
         outcome = await runtime.delivery.send_target(
             target,
             {
-                "title": "CodyAutomation 联调测试",
+                "title": APP_NAME + " 联调测试",
                 "body": "这是一张由工作台显式触发的测试卡片。",
                 "warnings": [],
                 "run_id": "connection-test",

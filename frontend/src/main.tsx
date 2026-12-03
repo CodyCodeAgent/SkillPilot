@@ -25,6 +25,7 @@ import {
 } from "lucide-react";
 import ReactMarkdown from "react-markdown";
 import { SystemGuide } from "./SystemGuide";
+import { NotificationChannels, FeishuDestinationPicker, destinationLabel } from "./FeishuChannel";
 import "./style.css";
 
 type Obj = Record<string, any>;
@@ -223,6 +224,7 @@ function App() {
     "loading",
   );
   const [page, setPage] = useState(pageFromHash);
+  const [username, setUsername] = useState("");
   const [skills, setSkills] = useState<Obj[]>([]);
   const [tasks, setTasks] = useState<Obj[]>([]);
   const [connections, setConnections] = useState<Obj[]>([]);
@@ -239,6 +241,9 @@ function App() {
   const [retry, setRetry] = useState<Obj | null>(null);
   const [busy, setBusy] = useState(false);
   const [filter, setFilter] = useState("");
+  function targetCreated(value: Obj) {
+    setConnections((existing) => [...existing.filter((c) => c.id !== value.id), value]);
+  }
   useEffect(() => {
     navigation.current
       ?.querySelector<HTMLElement>('[aria-current="page"]')
@@ -275,6 +280,7 @@ function App() {
     api("/auth/session")
       .then((v) => {
         csrf = v.csrf_token;
+        setUsername(v.username || "");
         setAuth(v.must_change_password ? "password" : "ready");
       })
       .catch(() => setAuth("login"));
@@ -354,6 +360,7 @@ function App() {
         onDone={() => setAuth("ready")}
         onLogin={(v: any) => {
           csrf = v.csrf_token;
+          setUsername(v.username || "");
           setAuth(v.must_change_password ? "password" : "ready");
         }}
       />
@@ -363,7 +370,7 @@ function App() {
     skills: ["Skill 库", "把取数方法、业务判断和处理策略写进 Skill。"],
     runs: ["运行记录", "查看每次 Agent 执行的结果、工具记录和投递状态。"],
     settings: ["工作区与运行引擎", "选择工作目录、Agent 引擎和可用工具。"],
-    targets: ["通知目标", "选择结果发到哪里，查看独立投递回执。"],
+    targets: ["通知渠道", "确认登录身份、发送机器人和目标群，再接入任务。"],
     system: ["系统说明", "了解核心配置、运行原理和当前支持范围。"],
   };
   return (
@@ -374,7 +381,8 @@ function App() {
             <Bot size={23} />
           </span>
           <div>
-            Cody<span>Automation</span>
+            SkillPilot<span>Agent 技能自动化</span>
+            <small className="mobile-platform-account">工作台账号：{username || "—"}</small>
           </div>
         </div>
         <select
@@ -393,7 +401,7 @@ function App() {
             ["tasks", Activity, "自动化任务"],
             ["skills", BookOpen, "Skill 库"],
             ["runs", FileText, "运行记录"],
-            ["targets", Bell, "通知目标"],
+            ["targets", Bell, "通知渠道"],
             ["settings", Settings, "工作区与引擎"],
             ["system", BookOpen, "系统说明"],
           ].map(([id, Icon, title]: any) => (
@@ -415,6 +423,7 @@ function App() {
           />
           {settings.runtime?.ready ? "服务运行中" : "正在检查服务"}
           <small>v{settings.version || "0.1.0"}</small>
+          <div className="platform-account"><ShieldCheck size={15} /><span>工作台账号：<strong>{username || "—"}</strong></span></div>
           <button
             className="text-button"
             onClick={() =>
@@ -463,15 +472,6 @@ function App() {
               <Button className="primary" onClick={() => setSkillEditor({})}>
                 <Plus size={17} />
                 新建 Skill
-              </Button>
-            )}
-            {page === "targets" && (
-              <Button
-                className="primary"
-                onClick={() => setConnectionEditor({ kind: "feishu_webhook" })}
-              >
-                <Plus size={17} />
-                添加通知目标
               </Button>
             )}
           </div>
@@ -578,6 +578,7 @@ function App() {
                                 .display_name || t.definition.skill_name}{" "}
                               · {short(t.definition.skill_version)}
                             </small>
+                            <small className="task-destination">{destinationLabel(connections.find((c) => c.id === t.definition.actions.find((a: Obj) => a.target_id)?.target_id))}</small>
                           </td>
                           <td data-label="触发计划">
                             {scheduleLabel(t.definition.trigger)}
@@ -920,12 +921,12 @@ function App() {
         )}
         {page === "targets" && (
           <>
-            <ConnectionList
-              values={connections.filter(
-                (c) => !["model", "environment", "engine"].includes(c.kind),
-              )}
+            <NotificationChannels
+              request={api}
+              connections={connections}
+              onCreated={targetCreated}
+              onAdvanced={(kind) => setConnectionEditor({ kind })}
               onEdit={setConnectionEditor}
-              empty="添加飞书群机器人、应用机器人或结果 Webhook，然后在任务里选择。"
               onTest={async (c: Obj) => {
                 try {
                   const v = await act(() =>
@@ -1009,6 +1010,7 @@ function App() {
           skills={skills}
           connections={connections}
           codex={settings.codex}
+          onTargetCreated={targetCreated}
           saving={busy}
           onClose={() => setTaskEditor(null)}
           onSave={async (v: any) => {
@@ -1121,8 +1123,7 @@ function App() {
               .filter((a: Obj) => a.target_id)
               .map(
                 (a: Obj) =>
-                  connections.find((c) => c.id === a.target_id)?.name ||
-                  a.target_id,
+                  destinationLabel(connections.find((c) => c.id === a.target_id)),
               )
               .join("、") || "仅保存报告"}
           </div>
@@ -1164,7 +1165,7 @@ function LoginView({ change, onDone, onLogin }: any) {
     <div className="login">
       <div className="login-brand">
         <Bot size={27} />
-        <strong>CodyAutomation</strong>
+        <strong>SkillPilot</strong>
       </div>
       <form
         onSubmit={async (e) => {
@@ -1254,9 +1255,11 @@ function TaskEditor({
   saving,
   onSave,
   onClose,
+  onTargetCreated,
 }: any) {
   const [v, setV] = useState<Obj>(JSON.parse(JSON.stringify(value.definition)));
   const [tab, setTab] = useState(0);
+  const [chooseGroup, setChooseGroup] = useState(false);
   const [target, setTarget] = useState(
     v.actions.find((a: Obj) => a.target_id)?.target_id || "",
   );
@@ -1688,7 +1691,7 @@ function TaskEditor({
           </div>
           <Field label="将结果通知到">
             <select value={target} onChange={(e) => setTarget(e.target.value)}>
-              <option value="">仅保存报告</option>
+              <option value="">仅保存报告 · 不发送通知</option>
               {connections
                 .filter(
                   (c: Obj) =>
@@ -1696,11 +1699,16 @@ function TaskEditor({
                 )
                 .map((c: Obj) => (
                   <option key={c.id} value={c.id}>
-                    {c.name} · {kinds[c.kind]}
+                    {destinationLabel(c)}
                   </option>
                 ))}
             </select>
           </Field>
+          <div className={"task-notification-summary " + (target ? "configured" : "unconfigured")}>
+            <Bell size={19} /><div><strong>{destinationLabel(connections.find((c: Obj) => c.id === target))}</strong><p>{target ? "正式运行满足通知条件后发送到此目标。预览不会发送平台通知。" : "当前任务不会通知到飞书。请在下方选择机器人与目标群，或从已有目标中选择。"}</p></div>
+          </div>
+          <button type="button" className="notification-picker-toggle" onClick={() => setChooseGroup(!chooseGroup)}>{chooseGroup ? <X size={16} /> : <Plus size={16} />}{chooseGroup ? "收起飞书群选择" : "选择或添加飞书通知群"}</button>
+          {chooseGroup && <FeishuDestinationPicker request={api} showIdentity onCreated={(value) => { onTargetCreated(value); setTarget(value.id); setChooseGroup(false); }} />}
           {target && (
             <>
               <Field label="什么时候通知">
@@ -2243,6 +2251,24 @@ function ConnectionEditor({ value, settings, saving, onClose, onSave }: any) {
   );
 }
 
+function RunNotificationSummary({ run }: { run: Obj }) {
+  const targets = run.notification_targets || [];
+  return <section className="run-notification" aria-label="本次通知">
+    <h3><Bell size={17} />本次通知</h3>
+    {!targets.length ? <p>仅保存报告 · 未配置外部通知</p> : targets.map((target: Obj) => {
+      const deliveries = run.deliveries.filter((d: Obj) => d.target_id === target.id);
+      return <div className="run-notification-target" key={target.id}>
+        <strong>{destinationLabel(target)}</strong>
+        {run.mode === "preview" ? <p>本次为预览，不发送平台通知。</p> : deliveries.length ? deliveries.map((d: Obj) => {
+          let receipt: Obj = {};
+          try { receipt = typeof d.receipt === "string" ? JSON.parse(d.receipt) : d.receipt || {}; } catch {}
+          return <div key={d.id}><div className="notification-receipt-state"><Badge status={d.status} /><span>发送尝试 {d.attempts} 次</span>{d.error && <span>{d.error}</span>}</div>{d.receipt && <details><summary>查看消息回执</summary>{receipt.message_id ? <p>消息 ID：{receipt.message_id}</p> : <pre>{JSON.stringify(receipt, null, 2)}</pre>}</details>}</div>;
+        }) : <p>{run.status === "completed" ? "本次没有符合通知条件的新事件，未发送通知。" : ["queued", "running", "cancelling"].includes(run.status) ? "等待 Agent 结果，满足通知条件后发送。" : "本次未生成可投递结果，未发送平台通知。"}</p>}
+      </div>;
+    })}
+  </section>;
+}
+
 function RunDetail({ id, onClose, onCancel, onEditTask }: any) {
   const [r, setR] = useState<Obj | null>(null);
   const [events, setEvents] = useState<Obj[]>([]);
@@ -2342,6 +2368,7 @@ function RunDetail({ id, onClose, onCancel, onEditTask }: any) {
                   : "等待执行"}
             </span>
           </div>
+          <RunNotificationSummary run={r} />
           {r.error && (
             <div className="banner error">
               {r.error.message}
@@ -2455,18 +2482,6 @@ function RunDetail({ id, onClose, onCancel, onEditTask }: any) {
               </div>
             ))}
           </div>
-          {r.deliveries.length > 0 && (
-            <>
-              <h3 className="detail-heading">结果投递</h3>
-              {r.deliveries.map((d: Obj) => (
-                <div className="delivery-result" key={d.id}>
-                  <Badge status={d.status} />
-                  <span>{d.error || "尝试 " + d.attempts + " 次"}</span>
-                  {d.receipt && <small>{d.receipt}</small>}
-                </div>
-              ))}
-            </>
-          )}
         </>
       )}
     </Modal>

@@ -1,0 +1,219 @@
+import json
+import sys
+import time
+
+import pytest
+from codyautomation.config import Settings
+from codyautomation.domain import Problem
+
+
+@pytest.fixture
+def lark_cli(tmp_path):
+    binary = tmp_path / "test lark cli"
+    binary.write_text(
+        "#!"
+        + sys.executable
+        + "\n"
+        + r"""
+import base64,json,sys
+from pathlib import Path
+root=Path(__file__).parent
+state_path=root/'feishu-state.json'
+state=json.loads(state_path.read_text()) if state_path.exists() else {'logged_in':True,'app_id':'cli_test'}
+if state.get('hang'):
+    import os,time
+    (root/'hanging-pid').write_text(str(os.getpid()));time.sleep(30)
+if state.get('large_output'):
+    print('x'*1100000);raise SystemExit(0)
+args=sys.argv[1:]
+if '--profile' in args:
+    i=args.index('--profile');args=args[:i]+args[i+2:]
+def emit(value):print(json.dumps(value))
+if args[:2]==['auth','status']:
+    emit({'appId':state['app_id'],'identities':{'bot':{'appName':'日报助手','openId':'ou_test_bot','verified':True,'status':'ready'},'user':{'userName':'测试用户' if state['logged_in'] else None,'openId':'ou_test_user','verified':state['logged_in'],'status':'ready' if state['logged_in'] else 'not_logged_in','access_token':'synthetic-token-not-for-browser','refresh_token':'synthetic-refresh-not-for-browser'}}})
+elif args[:1]==['whoami']:emit({'profile':'test-profile','appId':state['app_id']})
+elif args[:2]==['im','+chat-list']:
+    if state.get('groups_denied'):
+        emit({'ok':False,'error':{'code':99991672}});raise SystemExit(1)
+    rows=[{'chat_id':'oc_third','name':'第三个通知群'}] if '--page-token' in args else [{'chat_id':'oc_test_group','name':'通知联调测试群'},{'chat_id':'oc_daily_group','name':'业务日报群'}]
+    emit({'ok':True,'data':{'chats':rows,'has_more':'--page-token' not in args,'page_token':'next' if '--page-token' not in args else ''}})
+elif args[:3]==['auth','login','--scope']:
+    emit({'device_code':'synthetic-device-secret','verification_url':'https://accounts.feishu.cn/oauth/test?opaque=abc%2Bdef','expires_in':300,'access_token':'not-returned'})
+elif args[:3]==['auth','login','--device-code']:
+    assert args[3]=='synthetic-device-secret'
+    state['logged_in']=True;state_path.write_text(json.dumps(state));emit({'ok':True,'access_token':'not-returned'})
+elif args[:2]==['auth','qrcode']:
+    assert args[2]=='https://accounts.feishu.cn/oauth/test?opaque=abc%2Bdef'
+    fixture=root/'test-qr.png'
+    Path('login.png').write_bytes(fixture.read_bytes() if fixture.exists() else base64.b64decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII='))
+elif args[:2]==['im','+messages-send']:
+    (root/'last-send.json').write_text(json.dumps(args))
+    if state.get('unknown'):emit({'ok':False,'error':{'code':'network_timeout'}})
+    elif state.get('rejected'):emit({'ok':False,'error':{'code':230002}})
+    else:emit({'ok':True,'data':{'message_id':'om_test_receipt'}})
+else:raise SystemExit('unsupported test command')
+"""
+    )
+    binary.chmod(0o700)
+    return binary
+
+
+@pytest.fixture
+async def feishu(runtime, lark_cli):
+    runtime.settings.lark_binary = str(lark_cli)
+    return runtime.feishu
+
+
+async def test_identity_has_user_and_bot_but_never_credentials(feishu):
+    status = await feishu.status()
+    assert status["user"]["name"] == "测试用户" and status["user"]["verified"]
+    assert status["bot"]["name"] == "日报助手" and status["bot"]["verified"]
+    assert status["profile"] == "test-profile"
+    assert "synthetic-token" not in json.dumps(status)
+    assert "refresh_token" not in json.dumps(status)
+
+
+async def test_group_selection_pins_sender_group_and_supports_pagination(feishu):
+    groups = await feishu.groups()
+    assert groups["items"][0]["name"] == "通知联调测试群" and groups["next_cursor"] == "next"
+    with pytest.raises(Problem, match="该群不在"):
+        await feishu.target("oc_not_a_member")
+    target = await feishu.target("oc_third", "next")
+    assert target["config"]["chat_name"] == "第三个通知群"
+    assert target["config"]["app_id"] == "cli_test"
+    assert target["config"]["cli_profile"] == "test-profile"
+    assert (await feishu.target("oc_third", "next"))["id"] == target["id"]
+
+
+async def test_device_login_exact_qr_owner_and_secret_isolation(feishu, lark_cli):
+    state = lark_cli.parent / "feishu-state.json"
+    state.write_text(json.dumps({"logged_in": False, "app_id": "cli_test"}))
+    pending = await feishu.start_login("owner-one")
+    assert pending["verification_url"].endswith("opaque=abc%2Bdef")
+    assert pending["qr_data_url"].startswith("data:image/png;base64,")
+    assert "synthetic-device-secret" not in json.dumps(pending) and "access_token" not in json.dumps(pending)
+    with pytest.raises(Problem, match="已有待完成"):
+        await feishu.start_login("owner-one")
+    with pytest.raises(Problem, match="不属于当前"):
+        await feishu.complete_login(pending["id"], "owner-two")
+    status = await feishu.complete_login(pending["id"], "owner-one")
+    assert status["user"]["verified"]
+    assert pending["id"] not in feishu.pending
+    assert not list(feishu.settings.data_dir.glob("feishu-qr-*"))
+
+
+async def test_expired_login_cannot_be_completed(feishu):
+    pending = await feishu.start_login("owner")
+    feishu.pending[pending["id"]]["expires_at"] = time.monotonic() - 1
+    with pytest.raises(Problem, match="已过期"):
+        await feishu.complete_login(pending["id"], "owner")
+
+
+async def test_cli_timeout_reclaims_process(feishu, lark_cli):
+    import os
+
+    (lark_cli.parent / "feishu-state.json").write_text(json.dumps({"hang": True}))
+    with pytest.raises(Problem, match="尚未完成"):
+        await feishu.command(["auth", "status", "--json"], timeout=0.5)
+    pid = int((lark_cli.parent / "hanging-pid").read_text())
+    with pytest.raises(ProcessLookupError):
+        os.kill(pid, 0)
+
+
+async def test_cli_output_limit_is_enforced(feishu, lark_cli):
+    (lark_cli.parent / "feishu-state.json").write_text(json.dumps({"large_output": True}))
+    with pytest.raises(Problem, match="超过大小上限"):
+        await feishu.command(["auth", "status", "--json"])
+
+
+async def test_cli_delivery_uses_bot_receipt_and_rejects_sender_drift(runtime, feishu, lark_cli):
+    target = await feishu.target("oc_test_group")
+    payload = {"title": "测试报告", "body": "受控结果", "run_id": "test-run"}
+    status, receipt, _ = await runtime.delivery.send_target(target, payload, "stable-test-key")
+    assert status == "sent" and receipt["message_id"] == "om_test_receipt"
+    sent = lark_cli.parent / "last-send.json"
+    args = json.loads(sent.read_text())
+    assert args[args.index("--as") + 1] == "bot"
+    assert args[args.index("--chat-id") + 1] == "oc_test_group"
+    assert args[args.index("--idempotency-key") + 1] == "stable-test-key"
+    sent.unlink()
+    (lark_cli.parent / "feishu-state.json").write_text(
+        json.dumps({"logged_in": True, "app_id": "cli_changed"})
+    )
+    status, _, message = await feishu.send(target["config"], payload, "other-key")
+    assert status == "failed" and "身份" in message and not sent.exists()
+
+
+async def test_cli_delivery_unknown_is_not_success(feishu, lark_cli):
+    target = await feishu.target("oc_test_group")
+    (lark_cli.parent / "feishu-state.json").write_text(
+        json.dumps({"logged_in": True, "app_id": "cli_test", "unknown": True})
+    )
+    assert (await feishu.send(target["config"], {"title": "测试", "body": "", "run_id": "test"}, "key"))[
+        0
+    ] == "unknown"
+
+
+def test_feishu_api_auth_csrf_and_public_identity(tmp_path, lark_cli):
+    from codyautomation.api import create_app
+    from fastapi.testclient import TestClient
+
+    settings = Settings(
+        data_dir=tmp_path / "api-data", key_path=tmp_path / "api-key", lark_binary=str(lark_cli)
+    )
+    with TestClient(create_app(settings, workers=False)) as client:
+        assert client.get("/api/v1/notifications/feishu/status").status_code == 401
+        initial = (settings.data_dir / "initial-password").read_text().strip()
+        login = client.post("/api/v1/auth/login", json={"username": "admin", "password": initial}).json()
+        assert (
+            login["username"] == "admin" and client.get("/api/v1/auth/session").json()["username"] == "admin"
+        )
+        assert (
+            client.post("/api/v1/notifications/feishu/targets", json={"chat_id": "oc_test_group"}).status_code
+            == 403
+        )
+        client.headers["X-CSRF-Token"] = login["csrf_token"]
+        assert (
+            client.post("/api/v1/auth/password", json={"password": "Only-Test-Password-2026"}).status_code
+            == 200
+        )
+        identity = client.get("/api/v1/notifications/feishu/status")
+        assert identity.json()["bot"]["name"] == "日报助手" and "synthetic-token" not in identity.text
+        target = client.post("/api/v1/notifications/feishu/targets", json={"chat_id": "oc_test_group"})
+        assert target.status_code == 201 and target.json()["config"]["chat_name"] == "通知联调测试群"
+        assert not (lark_cli.parent / "last-send.json").exists()
+
+
+async def test_run_destination_uses_pinned_metadata_and_never_credentials(runtime, feishu):
+    from codyautomation.domain import ConnectionInput, RunRequest, SkillResult, TaskDefinition
+
+    target = await feishu.target("oc_test_group")
+    task = await runtime.tasks.save(
+        TaskDefinition(
+            name="有通知的任务",
+            skill_name="workspace-brief",
+            executor="codex",
+            actions=[{"id": "notify", "kind": "feishu_app", "target_id": target["id"]}],
+        )
+    )
+    await runtime.tasks.admit(task["id"], RunRequest(mode="execute"), "pinned-destination")
+    run = await runtime.tasks.claim()
+    await runtime.tasks.complete(run, json.loads(run["context_json"]), SkillResult(title="受控报告"))
+    await runtime.vault.save(
+        ConnectionInput(
+            name="已修改的群",
+            kind="feishu_app",
+            config={
+                **target["config"],
+                "chat_name": "另一个群",
+                "chat_id": "oc_other_group",
+                "app_secret": "synthetic-secret-never-in-run",
+            },
+            expected_revision=target["revision"],
+        ),
+        target["id"],
+    )
+    detail = await runtime.tasks.get_run(run["id"])
+    assert detail["notification_targets"][0]["config"]["chat_name"] == "通知联调测试群"
+    assert detail["deliveries"][0]["target_id"] == target["id"]
+    assert "synthetic-secret" not in json.dumps(detail)

@@ -21,6 +21,8 @@ class Settings:
     session_seconds: int = 86400
     proxy_url: str | None = None
     codex_binary: str = "codex"
+    lark_binary: str = "lark-cli"
+    lark_profile: str | None = None
 
     def __post_init__(self):
         self.data_dir = self.data_dir.expanduser().resolve()
@@ -53,6 +55,8 @@ class Settings:
             delivery_concurrency=int(os.environ.get("CODYAUTOMATION_DELIVERY_CONCURRENCY", "2")),
             queue_limit=int(os.environ.get("CODYAUTOMATION_QUEUE_LIMIT", "100")),
             codex_binary=os.environ.get("CODYAUTOMATION_CODEX_BIN", "codex"),
+            lark_binary=os.environ.get("CODYAUTOMATION_LARK_BIN", "lark-cli"),
+            lark_profile=os.environ.get("CODYAUTOMATION_LARK_PROFILE") or None,
         )
 
 

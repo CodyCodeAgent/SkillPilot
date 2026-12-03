@@ -31,9 +31,10 @@ def card(payload):
 
 
 class Delivery:
-    def __init__(self, store: Store, vault: Vault, network: Network):
+    def __init__(self, store: Store, vault: Vault, network: Network, feishu=None):
         self.store, self.vault, self.network = store, vault, network
         self.tokens = {}
+        self.feishu = feishu
 
     async def claim(self):
         def claim(db):
@@ -81,6 +82,10 @@ class Delivery:
         config, kind = target["config"], target["kind"]
         try:
             if kind == "feishu_app":
+                if config.get("transport") == "lark_cli":
+                    if not self.feishu:
+                        return "failed", None, "飞书渠道尚未就绪"
+                    return await self.feishu.send(config, payload, key)
                 try:
                     token = await self.app_token(config)
                 except (httpx.HTTPError, ValueError, Problem, KeyError):

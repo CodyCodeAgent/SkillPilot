@@ -13,6 +13,7 @@ from .config import InstanceLock, Settings
 from .delivery import Delivery
 from .domain import Problem
 from .executors import ProcessExecutor, kill_owned_process
+from .feishu import Feishu
 from .net import Network
 from .security import Auth, Vault
 from .store import Store, dump, event, now_ms
@@ -38,6 +39,7 @@ class Runtime:
         self.catalog = Catalog(self.store, settings.data_dir / "skills")
         self.auth = Auth(self.store, settings.data_dir, settings.session_seconds)
         self.vault = Vault(self.store, settings.key_path)
+        self.feishu = Feishu(settings, self.vault)
         self.tasks = Automations(self.store, self.catalog, self.vault, settings)
         self.network = None
         self.delivery = None
@@ -67,7 +69,7 @@ class Runtime:
             await self.auth.initialize()
             await self.recover()
             self.network = Network(self.settings)
-            self.delivery = Delivery(self.store, self.vault, self.network)
+            self.delivery = Delivery(self.store, self.vault, self.network, self.feishu)
             from .builtins import install
 
             await install(self.catalog)
@@ -121,6 +123,7 @@ class Runtime:
         await self.store.write(recover)
 
     async def close(self):
+        self.feishu.pending.clear()
         for task in self.loops:
             task.cancel()
         await asyncio.gather(*self.loops, return_exceptions=True)

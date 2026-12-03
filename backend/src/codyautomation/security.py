@@ -87,7 +87,7 @@ class Auth:
             return None
         row = await self.store.read(
             lambda db: db.execute(
-                "SELECT s.*,a.must_change FROM auth_sessions s CROSS JOIN admins a "
+                "SELECT s.*,a.login,a.must_change FROM auth_sessions s CROSS JOIN admins a "
                 "WHERE s.token_hash=? AND s.expires_at>?",
                 (digest(token), now_ms()),
             ).fetchone()

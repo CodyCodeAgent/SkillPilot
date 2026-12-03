@@ -1,4 +1,4 @@
-# CodyAutomation 中文设计基线
+# SkillPilot 中文设计基线
 
 更新：2026-12-03。状态：首版施工中，按用户纠正后的 Agent / Skill 执行模型实现。
 

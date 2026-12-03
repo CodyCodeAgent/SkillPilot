@@ -1,4 +1,4 @@
-# CodyAutomation 模块与详细设计
+# SkillPilot 模块与详细设计
 
 更新：2026-12-03。业务处理从 Skill 进入 Agent，平台没有执行前业务取数层。
 
@@ -95,6 +95,16 @@ preview 同样运行 Agent，保存本次结果，但不提交业务 state、消
 通知支持保存 Markdown 报告、飞书群机器人、飞书应用机器人和结果 HTTP Webhook。when=always 每次成功执行；when=on_event 只消费新事件。去重键由任务、状态代次、动作、目标与事件 ID 组成。
 
 Outbox 固定目标修订、渲染内容和幂等标识。投递失败只处理原 Delivery，不重跑 Agent。有效回执记 sent；超时或中断导致结果不确定时记 unknown。unknown 重试需要操作者核实未接收并说明，保留原幂等标识。
+
+### 飞书身份与目的地
+
+通知渠道区分工作台账号、飞书用户与应用 Bot。Feishu 适配器使用后端机器上配置的 lark-cli：只读状态查询展示已校验身份；群列表按 Bot 成员身份分页读取；保存时再次查询同一页，只有当前 Bot 已加入的群才能成为已核验目标。
+
+新目标沿用 feishu_app 类型，config.transport=lark_cli，保存 cli_profile、app_id、bot_open_id、bot_name、chat_id、chat_name。已有 App ID/Secret 目标与群 Webhook 保持兼容。投递前按固定 Profile 核对应用和 Bot，调用 CLI 时显式 --as bot，复用投递幂等标识；身份不一致不发送，缺可信回执记 unknown。运行详情按本次固定目标修订读取展示信息，消息状态前置，原始技术回执折叠。
+
+扫码授权分成发起与完成两次请求。发起时只申请 im:chat:read，原样返回验证链接并生成二维码；短期 device_code 仅在服务端内存，绑定当前工作台会话并设置到期时间。用户完成扫码后显式校验；取消、过期或服务重启丢弃待完成会话。CLI 继续维护自己的 Token，平台不将个人 Token 复制进数据库。此设计不是多用户 OAuth 托管。
+
+新增管理接口：GET notifications/feishu/status、GET notifications/feishu/groups、POST notifications/feishu/targets、POST notifications/feishu/login、POST notifications/feishu/login/{id}/complete、DELETE notifications/feishu/login/{id}，均受管理员会话保护，写入要求 CSRF。CLI 调用有超时、输出上限与进程回收。
 
 平台本地事务不包含外部请求，不承诺跨系统 exactly-once。Agent 自行通过工具造成的业务写入也不属于 Outbox 事务，因此中断后不能盲目重放整个 Skill。
 

@@ -1,3 +1,4 @@
-"""CodyAutomation: independently owned orchestration and delivery."""
+"""SkillPilot: independently owned orchestration and delivery."""
 
 __version__ = "0.1.0"
+APP_NAME = "SkillPilot"

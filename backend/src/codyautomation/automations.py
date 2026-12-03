@@ -463,9 +463,39 @@ class Automations:
             value["deliveries"] = [
                 dict(d)
                 for d in db.execute(
-                    "SELECT id,status,attempts,receipt,error FROM outbox WHERE run_id=?", (run_id,)
+                    "SELECT id,target_id,target_revision,status,attempts,receipt,error FROM outbox WHERE run_id=?",
+                    (run_id,),
                 )
             ]
             return value
 
-        return await self.store.read(fetch)
+        value = await self.store.read(fetch)
+        value["notification_targets"] = []
+        for action in value["definition"]["actions"]:
+            if not action.get("target_id"):
+                continue
+            try:
+                target = await self.vault.get(action["target_id"], action.get("target_revision"))
+                config = target["config"]
+                value["notification_targets"].append(
+                    {
+                        "id": target["id"],
+                        "kind": target["kind"],
+                        "name": target["name"],
+                        "config": {
+                            key: config[key]
+                            for key in ("bot_name", "app_id", "chat_name", "chat_id")
+                            if key in config
+                        },
+                    }
+                )
+            except Problem:
+                value["notification_targets"].append(
+                    {
+                        "id": action["target_id"],
+                        "kind": action["kind"],
+                        "name": "目标配置不可用",
+                        "config": {},
+                    }
+                )
+        return value
