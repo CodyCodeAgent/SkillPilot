@@ -497,34 +497,44 @@ export function FeishuDestinationPicker({
       )}
       {loaded && (
         <>
-          <label className="destination-search">
-            筛选当前页群名
-            <input
-              aria-label="筛选群名"
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              placeholder="输入群名，例如测试群"
-            />
-          </label>
-          <label className="destination-group">
-            目标群
-            <select aria-label="目标群" value={selected} onChange={(e) => setSelected(e.target.value)}>
-              <option value="">请选择一个群</option>
-              {groups
-                .filter((g) => g.name.toLowerCase().includes(query.toLowerCase()))
-                .map((g) => (
-                  <option key={g.chat_id} value={g.chat_id}>{g.name}</option>
-                ))}
-            </select>
-          </label>
-          <p className="channel-hint">当前页共 {groups.length} 个群。找不到目标群时，先把所选机器人加入群，再刷新列表。</p>
-          <div className="channel-actions">
-            {cursor && <button type="button" onClick={() => load()} disabled={busy}>回到首页</button>}
-            {next && <button type="button" onClick={() => load(next)} disabled={busy}>下一页</button>}
-            <button type="button" className="primary" disabled={!selected || busy} onClick={save}>
-              {busy ? <Loader2 size={15} className="spin" /> : <Check size={15} />}使用这个通知群
-            </button>
-          </div>
+          {groups.length > 0 ? (
+            <>
+              <label className="destination-search">
+                筛选当前页群名
+                <input
+                  aria-label="筛选群名"
+                  value={query}
+                  onChange={(e) => setQuery(e.target.value)}
+                  placeholder="输入群名，例如测试群"
+                />
+              </label>
+              <label className="destination-group">
+                目标群
+                <select aria-label="目标群" value={selected} onChange={(e) => setSelected(e.target.value)}>
+                  <option value="">请选择一个群</option>
+                  {groups
+                    .filter((g) => g.name.toLowerCase().includes(query.toLowerCase()))
+                    .map((g) => (
+                      <option key={g.chat_id} value={g.chat_id}>{g.name}</option>
+                    ))}
+                </select>
+              </label>
+              <p className="channel-hint">当前页共 {groups.length} 个群。找不到目标群时，先把所选机器人加入群，再刷新列表。</p>
+            </>
+          ) : !error && (
+            <p className="channel-hint" role="status">当前页暂无可通知的群。把所选机器人加入目标群后，可刷新列表。</p>
+          )}
+          {(cursor || next || groups.length > 0) && (
+            <div className="channel-actions">
+              {cursor && <button type="button" onClick={() => load()} disabled={busy}>回到首页</button>}
+              {next && <button type="button" onClick={() => load(next)} disabled={busy}>下一页</button>}
+              {groups.length > 0 && (
+                <button type="button" className="primary" disabled={!selected || busy} onClick={save}>
+                  {busy ? <Loader2 size={15} className="spin" /> : <Check size={15} />}使用这个通知群
+                </button>
+              )}
+            </div>
+          )}
         </>
       )}
       {error && <p className="form-error" role="alert">{error}</p>}
