@@ -495,7 +495,18 @@ function App() {
             {notice}
           </div>
         )}
-        {page === "system" && <SystemGuide onNavigate={navigate} />}
+        {page === "system" && (
+          <SystemGuide
+            onNavigate={navigate}
+            settings={settings}
+            skills={skills}
+            tasks={tasks}
+            runs={runs}
+            connections={connections}
+            cardDesigns={cardDesigns}
+            cardTemplates={cardTemplates}
+          />
+        )}
         {page === "cards" && (
           <CardDesigner
             request={api}

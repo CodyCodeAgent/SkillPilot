@@ -75,9 +75,11 @@ try {
   const contentBox = await page.locator(".guide-content").boundingBox();
   const tocBox = await page.locator(".guide-toc").boundingBox();
   assert(contentBox && tocBox && tocBox.x > contentBox.x, "Guide TOC must sit on the right");
-  await page.getByRole("button", { name: "一次任务怎样运行", exact: true }).click();
+  assert.equal(await page.locator(".guide-health-card").count(), 4);
+  await page.locator(".guide-svg").waitFor();
+  await page.getByRole("button", { name: "全链路工作原理", exact: true }).click();
   assert.equal(
-    await page.locator("#guide-execution-title").evaluate((n) => n === document.activeElement),
+    await page.locator("#guide-architecture-title").evaluate((n) => n === document.activeElement),
     true,
   );
   await page.screenshot({ path: path.join(evidence, "p0-1-sidebar-guide.png") });

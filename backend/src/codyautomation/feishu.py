@@ -19,6 +19,27 @@ from .domain import ConnectionInput, Problem
 from .store import new_id
 
 
+def resolve_lark_binary(binary: str) -> str | None:
+    """Resolve lark-cli via PATH or common user/system install directories."""
+    if not binary:
+        return None
+    expanded = os.path.expanduser(binary)
+    found = shutil.which(expanded)
+    if found:
+        return found
+    if binary == "lark-cli":
+        for candidate in (
+            Path("~/.local/bin/lark-cli").expanduser(),
+            Path("/opt/homebrew/bin/lark-cli"),
+            Path("/usr/local/bin/lark-cli"),
+            Path("~/.npm-global/bin/lark-cli").expanduser(),
+            Path("~/.volta/bin/lark-cli").expanduser(),
+        ):
+            if candidate.is_file() and os.access(candidate, os.X_OK):
+                return str(candidate)
+    return None
+
+
 class Feishu:
     def __init__(self, settings, vault):
         self.settings, self.vault = settings, vault
@@ -68,7 +89,7 @@ class Feishu:
 
     async def command(self, args, *, profile=None, timeout=20):
         connection = await self.configuration()
-        executable = shutil.which(os.path.expanduser(connection["binary"]))
+        executable = resolve_lark_binary(connection["binary"])
         if not executable:
             raise Problem(
                 "LARK_CLI_UNAVAILABLE",
@@ -125,9 +146,11 @@ class Feishu:
         if not profile and not refresh and self.cache and time.monotonic() - self.checked_at < 30:
             return self.cache
         connection = await self.configuration()
-        installed = bool(shutil.which(os.path.expanduser(connection["binary"])))
+        executable = resolve_lark_binary(connection["binary"])
+        installed = bool(executable)
         value = {
             "installed": installed,
+            "binary_path": executable,
             "connection": connection,
             "configured": False,
             "app_id": None,
@@ -139,12 +162,10 @@ class Feishu:
             try:
                 raw, code = await self.command(["auth", "status", "--json", "--verify"], profile=profile)
                 raw = self.data(raw, code)
-                who, code = await self.command(["whoami", "--as", "bot"], profile=profile)
-                who = self.data(who, code)
                 identities = raw.get("identities", {})
                 value.update(
                     app_id=raw.get("appId"),
-                    profile=who.get("profile") or profile or connection["profile"],
+                    profile=raw.get("profile") or profile or connection["profile"] or raw.get("appId"),
                     configured=bool(raw.get("appId")),
                 )
                 for kind, name in [("user", "userName"), ("bot", "appName")]:
@@ -155,6 +176,13 @@ class Feishu:
                         "verified": bool(item.get("verified")),
                         "status": item.get("status", "not_connected"),
                     }
+                try:
+                    who, who_code = await self.command(["whoami", "--as", "bot"], profile=profile)
+                    who = self.data(who, who_code)
+                    if who.get("profile"):
+                        value["profile"] = who["profile"]
+                except Problem:
+                    pass
             except Problem as error:
                 value["message"] = error.message
         else:

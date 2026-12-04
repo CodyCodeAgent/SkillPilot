@@ -219,3 +219,208 @@ tbody tr:hover { background: #fbfaff; }
 .local-upload-drop span { font-size: 12px; color: var(--muted); }
 .local-upload-summary { border: 1px solid var(--border); border-radius: 8px; padding: 14px 16px; background: #fff; }
 .local-upload-summary p { font-size: 13px; color: var(--muted); margin: 6px 0; }
+
+.guide-hero {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 24px;
+  padding: 24px 26px;
+  border: 1px solid #dedaf2;
+  border-radius: 12px;
+  background: linear-gradient(135deg, #f8f7fd 0%, #ffffff 65%);
+  margin-bottom: 18px;
+}
+.guide-eyebrow {
+  display: inline-block;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--accent);
+  background: var(--accent-soft);
+  padding: 3px 9px;
+  border-radius: 999px;
+  margin-bottom: 10px;
+}
+.guide-hero h2 {
+  margin: 0 0 8px;
+  font-size: 20px;
+  line-height: 1.4;
+  color: #26293a;
+}
+.guide-hero p {
+  margin: 0;
+  color: var(--muted);
+  font-size: 13px;
+  max-width: 680px;
+}
+.guide-hero-actions {
+  display: flex;
+  gap: 10px;
+  flex: none;
+}
+.guide-health-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 14px;
+}
+.guide-health-card {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: flex-start;
+  gap: 6px;
+  padding: 15px 16px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: #fff;
+  text-align: left;
+  white-space: normal;
+  min-height: auto;
+}
+.guide-health-card:hover {
+  border-color: #c7c0ec;
+  background: #fcfbff;
+}
+.guide-health-top {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 12px;
+  color: var(--muted);
+}
+.guide-health-top > svg {
+  color: var(--accent);
+}
+.guide-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  margin-left: auto;
+  background: #d0d3df;
+}
+.guide-dot.ok { background: #169378; }
+.guide-dot.warn { background: #d98218; }
+.guide-health-card strong {
+  font-size: 17px;
+  font-weight: 650;
+  color: #282b3b;
+}
+.guide-health-card small {
+  font-size: 12px;
+  color: var(--muted);
+  line-height: 1.5;
+}
+.guide-diagram-box {
+  background: #fff;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 16px;
+  overflow-x: auto;
+}
+.guide-svg {
+  width: 100%;
+  min-width: 760px;
+  height: auto;
+  display: block;
+}
+.guide-quick-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 14px;
+}
+.guide-quick-links button {
+  font-size: 12px;
+  min-height: 33px;
+  padding: 6px 12px;
+}
+.guide-visual-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+}
+.guide-visual-card {
+  background: #fff;
+  border: 1px solid var(--border);
+  border-radius: 11px;
+  padding: 18px 18px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.guide-visual-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+}
+.guide-visual-head strong {
+  font-size: 14px;
+  color: #282b3b;
+}
+.guide-visual-head span {
+  font-size: 11px;
+  color: var(--muted);
+  flex: none;
+}
+.guide-mini-svg {
+  width: 100%;
+  height: auto;
+  display: block;
+}
+.guide-visual-card p {
+  margin: 0;
+  font-size: 12.5px;
+  color: #545a6e;
+  line-height: 1.7;
+}
+.guide-roadmap {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 14px;
+}
+.guide-step-card {
+  background: #fff;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.guide-step-card.done {
+  border-color: #c2e5da;
+  background: #fbfefd;
+}
+.guide-step-badge {
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  font-size: 12px;
+  font-weight: 600;
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+.guide-step-card.done .guide-step-badge {
+  background: #169378;
+  color: #fff;
+}
+.guide-step-card h3 {
+  margin: 2px 0 0;
+  font-size: 14px;
+}
+.guide-step-card p {
+  margin: 0;
+  font-size: 12px;
+  color: var(--muted);
+  line-height: 1.65;
+  flex: 1;
+}
+@media (max-width: 1280px) {
+  .guide-hero { flex-direction: column; align-items: flex-start; }
+  .guide-health-grid, .guide-roadmap { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .guide-visual-grid { grid-template-columns: 1fr; }
+}

@@ -312,3 +312,48 @@ def test_new_engine_and_feishu_configuration_endpoints_are_authenticated(tmp_pat
             ).status_code
             == 422
         )
+
+
+
+async def test_status_preserves_verified_user_when_whoami_fails(runtime, tmp_path):
+    cli = tmp_path / "partial lark"
+    cli.write_text(
+        "#!"
+        + __import__("sys").executable
+        + "\n"
+        + r"""
+import json, sys
+args = sys.argv[1:]
+if args[:2] == ["auth", "status"]:
+    print(json.dumps({
+        "appId": "cli_partial",
+        "identities": {
+            "user": {"userName": "仅用户", "openId": "ou_u1", "verified": True, "status": "ready"},
+            "bot": {"appName": None, "openId": None, "verified": False, "status": "not_connected"},
+        },
+    }))
+else:
+    print(json.dumps({"ok": False, "code": 1}))
+    raise SystemExit(1)
+"""
+    )
+    cli.chmod(0o700)
+    runtime.settings.lark_binary = str(cli)
+    status = await runtime.feishu.status(refresh=True)
+    assert status["configured"] is True
+    assert status["app_id"] == "cli_partial"
+    assert status["user"]["verified"] is True
+    assert status["user"]["name"] == "仅用户"
+
+
+def test_resolve_lark_binary_fallback_under_minimal_path(tmp_path, monkeypatch):
+    from codyautomation.feishu import resolve_lark_binary
+
+    local_bin = tmp_path / ".local" / "bin"
+    local_bin.mkdir(parents=True)
+    fake = local_bin / "lark-cli"
+    fake.write_text("#!/bin/sh\nexit 0\n")
+    fake.chmod(0o755)
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("PATH", "")
+    assert resolve_lark_binary("lark-cli") == str(fake)
