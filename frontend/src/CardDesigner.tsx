@@ -24,6 +24,7 @@ import {
 import ReactMarkdown from "react-markdown";
 import { destinationLabel } from "./FeishuChannel";
 import { CardRefinement } from "./CardRefinement";
+import { CardTemplateStudio } from "./CardTemplateStudio";
 
 type Obj = Record<string, any>;
 type Request = (
@@ -346,6 +347,9 @@ export function CardDesigner({
   targets: Obj[];
   onSaved?: () => void;
 }) {
+  const [mode, setMode] = useState<"local" | "template">(() =>
+    new URLSearchParams(window.location.hash.split("?")[1] || "").get("mode") === "template" ? "template" : "local",
+  );
   const [skillName, setSkillName] = useState("");
   const [designs, setDesigns] = useState<Obj[]>([]);
   const [sources, setSources] = useState<Obj[]>([]);
@@ -727,11 +731,30 @@ export function CardDesigner({
   const sourceCreated =
     preview?.source?.created_at ?? selectedSource?.created_at;
   const sourceDate = sourceCreated ? new Date(sourceCreated) : null;
+  if (mode === "template") {
+    return (
+      <CardTemplateStudio
+        request={request}
+        skills={skills}
+        targets={targets}
+        initialSkill={skillName}
+        mode={mode}
+        onModeChange={setMode}
+        onSaved={onSaved || (() => {})}
+      />
+    );
+  }
   return (
     <div className="card-designer">
       <header className="card-designer-toolbar studio-heading">
         <div className="studio-heading-main">
-          <div className="studio-heading-title"><h1>{skills.find((item) => item.name === skillName)?.manifest.display_name || "卡片设计"}</h1><span>卡片设计</span></div>
+          <div className="studio-heading-title">
+            <h1>{skills.find((item) => item.name === skillName)?.manifest.display_name || "卡片设计"}</h1>
+            <div className="studio-mode-switch" role="tablist" aria-label="卡片设计模式">
+              <button type="button" role="tab" aria-selected={true} className="active" onClick={() => setMode("local")}>本地原生卡片</button>
+              <button type="button" role="tab" aria-selected={false} onClick={() => setMode("template")}>CardKit 官方模板</button>
+            </div>
+          </div>
           <div className="studio-design-state"><span>{design?.name || name || "新卡片设计"}</span><span>{design ? `r${design.revision}` : "草稿"}</span>
             <span className={dirty ? "card-unsaved" : "card-saved"}>{dirty ? "尚未保存" : "已保存"}</span></div>
         </div>

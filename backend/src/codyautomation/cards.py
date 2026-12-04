@@ -11,7 +11,7 @@ from urllib.parse import quote, urlsplit
 
 from pydantic import ValidationError
 
-from .card_models import Block, CardSpec, Metric, TableColumn
+from .card_models import Block, CardSpec, CardTemplateSpec, Metric, TableColumn, TemplateVariable
 from .domain import Problem, SkillResult
 from .store import audit, dump, new_id, now_ms
 
@@ -512,6 +512,134 @@ def render(spec, result, *, run_id="", task_name="", status="preview"):
     }
 
 
+
+
+def coerce_template_value(raw, var: TemplateVariable):
+    """Validate and normalize a runtime value against a CardKit TemplateVariable type."""
+    if var.kind == "string":
+        if isinstance(raw, (dict, list)):
+            return None, "对象或数组不能直接绑定为 string 变量"
+        return str(raw), None
+    if var.kind == "number":
+        if isinstance(raw, bool) or not isinstance(raw, (int, float)) or (
+            isinstance(raw, float) and not math.isfinite(raw)
+        ):
+            return None, "期望有限数值 (number)"
+        return raw, None
+    if var.kind == "boolean":
+        if not isinstance(raw, bool):
+            return None, "期望布尔值 (boolean)"
+        return raw, None
+    if var.kind == "object":
+        if not isinstance(raw, dict):
+            return None, "期望对象 (object)"
+        return raw, None
+    if var.kind == "array":
+        if not isinstance(raw, list):
+            return None, "期望数组 (array)"
+        if len(raw) > 100:
+            return None, "数组元素数量超过 100 条上限"
+        return raw, None
+    return None, "不支持的变量类型"
+
+
+def render_template(spec, result, *, run_id="", task_name="", status="preview", strict=False):
+    """Deterministically bind SkillResult fields into a Feishu CardKit template payload."""
+    spec = CardTemplateSpec.model_validate(spec) if isinstance(spec, dict) else spec
+    root = {**result, "run_id": run_id, "task_name": task_name, "status": status}
+    template_variable = {}
+    diagnostics = []
+    missing_fields = []
+    errors = []
+    warnings = []
+
+    for var in spec.variables:
+        raw = lookup(root, var.path) if var.path else MISSING
+        if raw is not MISSING and raw is not None:
+            val, err = coerce_template_value(raw, var)
+            if err:
+                msg = f"变量 {var.name} 类型不匹配：{err}"
+                errors.append(msg)
+                diagnostics.append(
+                    {"name": var.name, "kind": var.kind, "status": "type_error", "value": None, "message": msg}
+                )
+            else:
+                template_variable[var.name] = val
+                diagnostics.append(
+                    {"name": var.name, "kind": var.kind, "status": "ok", "value": val, "source": var.path}
+                )
+        else:
+            if raw is MISSING and var.path:
+                missing_fields.append(var.path)
+            if var.default is not None:
+                val, err = coerce_template_value(var.default, var)
+                if err:
+                    msg = f"变量 {var.name} 默认值不匹配：{err}"
+                    errors.append(msg)
+                    diagnostics.append(
+                        {"name": var.name, "kind": var.kind, "status": "type_error", "value": None, "message": msg}
+                    )
+                else:
+                    template_variable[var.name] = val
+                    diagnostics.append(
+                        {
+                            "name": var.name,
+                            "kind": var.kind,
+                            "status": "default",
+                            "value": val,
+                            "source": "default",
+                        }
+                    )
+            else:
+                if var.required:
+                    msg = f"缺少必填变量 {var.name}"
+                    errors.append(msg)
+                    diagnostics.append(
+                        {"name": var.name, "kind": var.kind, "status": "missing", "value": None, "message": msg}
+                    )
+                else:
+                    diagnostics.append(
+                        {
+                            "name": var.name,
+                            "kind": var.kind,
+                            "status": "missing",
+                            "value": None,
+                            "message": "未提供值，将省略该变量",
+                        }
+                    )
+
+    feishu_card = {
+        "type": "template",
+        "data": {
+            "template_id": spec.template_id,
+            "template_version_name": spec.template_version_name,
+            "template_variable": template_variable,
+        },
+    }
+    payload_bytes = len(dump(feishu_card).encode("utf-8"))
+    if payload_bytes > 28000:
+        raise Problem(
+            "CARD_TOO_LARGE",
+            "CardKit 模板变量负载超过发送大小限制，请精简绑定数组或字段内容",
+        )
+    if payload_bytes > 18000:
+        warnings.append("模板变量负载已超过 18 KB，若发往自定义群机器人 Webhook（上限 20 KB）请适当精简")
+    if strict and errors:
+        raise Problem("CARD_TEMPLATE_BINDING_INVALID", "CardKit 模板变量绑定校验失败：" + "；".join(errors[:3]))
+
+    return {
+        "spec": spec.model_dump(),
+        "variables": diagnostics,
+        "feishu_card": feishu_card,
+        "fields": field_list(root),
+        "missing_fields": missing_fields,
+        "errors": errors,
+        "warnings": warnings,
+        "payload_bytes": payload_bytes,
+    }
+
+
+
 def freeze_card_specs(db, definition):
     """Called inside admission: defaults and revisions cannot change an accepted run."""
     row = db.execute(
@@ -529,6 +657,15 @@ def freeze_card_specs(db, definition):
             if not row:
                 raise Problem("CARD_DESIGN_UNAVAILABLE", "卡片样式版本不可用，请重新选择")
             action["_card_spec"] = json.loads(row[0])
+        tref = action.get("card_template_ref")
+        if action.get("card_mode") == "template" and tref:
+            row = db.execute(
+                "SELECT spec FROM card_template_versions WHERE template_ref_id=? AND revision=?",
+                (tref["id"], tref["revision"]),
+            ).fetchone()
+            if not row:
+                raise Problem("CARD_TEMPLATE_UNAVAILABLE", "CardKit 模板版本不可用，请重新选择")
+            action["_card_template_spec"] = json.loads(row[0])
 
 
 class Cards:
@@ -668,3 +805,74 @@ class Cards:
 
         revision = await self.store.write(save)
         return await self.get(design_id, revision)
+
+
+    async def list_templates(self):
+        rows = await self.store.read(
+            lambda db: db.execute(
+                "SELECT id,skill_name,name,revision,updated_at FROM card_templates ORDER BY updated_at DESC"
+            ).fetchall()
+        )
+        return [dict(row) for row in rows]
+
+    async def get_template(self, template_ref_id, revision=None):
+        row = await self.store.read(
+            lambda db: db.execute(
+                "SELECT t.id,t.skill_name,t.name,v.revision,v.spec,v.sample,v.source_run_id,t.updated_at "
+                "FROM card_templates t JOIN card_template_versions v ON v.template_ref_id=t.id "
+                "WHERE t.id=? AND v.revision=COALESCE(?,t.revision)",
+                (template_ref_id, revision),
+            ).fetchone()
+        )
+        if not row:
+            raise Problem("NOT_FOUND", "CardKit 模板绑定不存在", 404)
+        return {**dict(row), "spec": json.loads(row["spec"]), "sample_result": json.loads(row["sample"])}
+
+    async def preview_template(self, skill_name, spec, run_id=None, sample_result=None):
+        _, result, source = await self.source(skill_name, run_id, sample_result)
+        return {
+            **render_template(
+                spec,
+                result,
+                run_id=run_id or "",
+                task_name=source.get("task_name", ""),
+                status="completed" if source["kind"] == "run" else "preview",
+            ),
+            "source": source,
+        }
+
+    async def save_template(self, value, template_ref_id=None):
+        _, sample, _ = await self.source(value.skill_name, value.source_run_id, value.sample_result)
+        spec = value.spec.model_dump()
+        render_template(spec, sample, run_id=value.source_run_id or "")
+        template_ref_id = template_ref_id or new_id("ctpl")
+
+        def save(db):
+            current = db.execute(
+                "SELECT revision,skill_name FROM card_templates WHERE id=?", (template_ref_id,)
+            ).fetchone()
+            if current and (
+                current["revision"] != value.expected_revision or current["skill_name"] != value.skill_name
+            ):
+                raise Problem("REVISION_CONFLICT", "CardKit 模板绑定已更新或 Skill 不一致，请刷新后保存", 409)
+            revision = current["revision"] + 1 if current else 1
+            stamp = now_ms()
+            db.execute(
+                "INSERT INTO card_templates(id,skill_name,name,revision,updated_at) VALUES(?,?,?,?,?) "
+                "ON CONFLICT(id) DO UPDATE SET name=excluded.name,revision=excluded.revision,updated_at=excluded.updated_at",
+                (template_ref_id, value.skill_name, value.name, revision, stamp),
+            )
+            db.execute(
+                "INSERT INTO card_template_versions VALUES(?,?,?,?,?,?)",
+                (template_ref_id, revision, dump(spec), dump(sample), value.source_run_id, stamp),
+            )
+            audit(
+                db,
+                "card_template.saved",
+                template_ref_id,
+                {"revision": revision, "skill_name": value.skill_name, "template_id": spec["template_id"]},
+            )
+            return revision
+
+        revision = await self.store.write(save)
+        return await self.get_template(template_ref_id, revision)

@@ -111,6 +111,7 @@ class Delivery:
                     token = await self.app_token(config)
                 except (httpx.HTTPError, ValueError, Problem, KeyError):
                     return "failed", None, "飞书应用认证未通过，尚未发送消息"
+                card_payload = card(payload)
                 response = await self.network.request(
                     "POST",
                     "https://open.feishu.cn/open-apis/im/v1/messages?receive_id_type=chat_id",
@@ -118,7 +119,7 @@ class Delivery:
                     json={
                         "receive_id": config["chat_id"],
                         "msg_type": "interactive",
-                        "content": dump(card(payload)),
+                        "content": dump(card_payload),
                         "uuid": key[:40],
                     },
                 )
@@ -129,13 +130,25 @@ class Delivery:
                 if 400 <= response.status_code < 500 or (
                     value.get("code") is not None and value["code"] != 0
                 ):
+                    msg = (
+                        "飞书明确拒绝了 CardKit 模板消息，请核对模板版本号及该应用在 CardKit 中的模板使用权限"
+                        if card_payload.get("type") == "template"
+                        else "飞书明确拒绝了消息"
+                    )
                     return (
                         "failed",
                         {"http_status": response.status_code, "code": value.get("code")},
-                        "飞书明确拒绝了消息",
+                        msg,
                     )
             elif kind == "feishu_webhook":
-                body = {"msg_type": "interactive", "card": card(payload)}
+                card_payload = card(payload)
+                body = {"msg_type": "interactive", "card": card_payload}
+                if card_payload.get("type") == "template" and len(dump(body).encode("utf-8")) > 20480:
+                    return (
+                        "failed",
+                        {"code": "WEBHOOK_PAYLOAD_TOO_LARGE"},
+                        "自定义机器人 Webhook 模板消息超过 20 KB 上限，请精简绑定变量内容",
+                    )
                 if config.get("signing_secret"):
                     timestamp = str(int(time.time()))
                     sign = hmac.new(
@@ -148,10 +161,15 @@ class Delivery:
                 if 200 <= response.status_code < 300 and code == 0:
                     return "sent", {"http_status": response.status_code, "code": code}, None
                 if (code is not None and code != 0) or 400 <= response.status_code < 500:
+                    msg = (
+                        "群机器人明确拒绝了 CardKit 模板消息，请核对模板版本号及该自定义机器人在 CardKit 中的模板使用权限"
+                        if card_payload.get("type") == "template"
+                        else "群机器人明确拒绝了消息"
+                    )
                     return (
                         "failed",
                         {"http_status": response.status_code, "code": code},
-                        "群机器人明确拒绝了消息",
+                        msg,
                     )
             elif kind == "http":
                 headers = {**config.get("headers", {}), "Idempotency-Key": key}

@@ -334,6 +334,7 @@ class Feishu:
             return "failed", None, "飞书发送身份与已保存目标不一致，消息尚未发送，请重新选择机器人和群"
         from .delivery import card
 
+        card_payload = card(payload)
         try:
             raw, code = await self.command(
                 [
@@ -346,7 +347,7 @@ class Feishu:
                     "--msg-type",
                     "interactive",
                     "--content",
-                    json.dumps(card(payload), ensure_ascii=False),
+                    json.dumps(card_payload, ensure_ascii=False),
                     "--idempotency-key",
                     key[:40],
                     "--json",
@@ -371,5 +372,10 @@ class Feishu:
         error = raw.get("error", {})
         api_code = error.get("code") if isinstance(error, dict) else None
         if isinstance(api_code, int) and api_code > 0:
-            return "failed", {"code": api_code}, "飞书明确拒绝了消息，请检查机器人权限和群成员状态"
+            msg = (
+                "飞书明确拒绝了 CardKit 模板消息，请核对模板版本及发送应用在 CardKit 中的模板使用权限"
+                if card_payload.get("type") == "template"
+                else "飞书明确拒绝了消息，请检查机器人权限和群成员状态"
+            )
+            return "failed", {"code": api_code}, msg
         return "unknown", None, "未取得可信消息回执，请核对目标群是否收到"

@@ -34,6 +34,9 @@ CREATE TABLE IF NOT EXISTS skill_versions(
  skill_name TEXT NOT NULL REFERENCES skills(name), version_id TEXT NOT NULL,
  manifest TEXT NOT NULL, instructions TEXT NOT NULL, package_path TEXT NOT NULL, created_at INTEGER NOT NULL,
  PRIMARY KEY(skill_name,version_id));
+CREATE TABLE IF NOT EXISTS skill_sources(
+ skill_name TEXT PRIMARY KEY REFERENCES skills(name),
+ source_path TEXT NOT NULL, synced_at INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS secrets(id TEXT PRIMARY KEY, ciphertext TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS connections(id TEXT PRIMARY KEY,name TEXT NOT NULL,kind TEXT NOT NULL,revision INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS connection_versions(
@@ -84,6 +87,13 @@ CREATE TABLE IF NOT EXISTS card_design_versions(
 CREATE TABLE IF NOT EXISTS card_defaults(
  skill_name TEXT PRIMARY KEY REFERENCES skills(name),design_id TEXT NOT NULL,revision INTEGER NOT NULL,
  FOREIGN KEY(design_id,revision) REFERENCES card_design_versions(design_id,revision));
+CREATE TABLE IF NOT EXISTS card_templates(
+ id TEXT PRIMARY KEY,skill_name TEXT NOT NULL REFERENCES skills(name),name TEXT NOT NULL,
+ revision INTEGER NOT NULL,updated_at INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS card_template_versions(
+ template_ref_id TEXT NOT NULL REFERENCES card_templates(id),revision INTEGER NOT NULL,
+ spec TEXT NOT NULL,sample TEXT NOT NULL,source_run_id TEXT,created_at INTEGER NOT NULL,
+ PRIMARY KEY(template_ref_id,revision));
 CREATE TABLE IF NOT EXISTS card_refinements(
  id TEXT PRIMARY KEY,skill_name TEXT NOT NULL REFERENCES skills(name),source_run_id TEXT,
  request_key TEXT NOT NULL UNIQUE,request_digest TEXT NOT NULL,request_json TEXT NOT NULL,

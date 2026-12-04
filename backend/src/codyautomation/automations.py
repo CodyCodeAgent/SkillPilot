@@ -90,6 +90,16 @@ class Automations:
                 if design["skill_name"] != value["skill_name"]:
                     raise Problem("CARD_SKILL_MISMATCH", "卡片样式不属于当前 Skill，请重新选择")
                 ref["revision"] = design["revision"]
+            if action.get("card_mode") == "template":
+                from .cards import Cards
+
+                tref = action["card_template_ref"]
+                tmpl = await Cards(self.store, self.catalog, self.vault).get_template(
+                    tref["id"], tref["revision"]
+                )
+                if tmpl["skill_name"] != value["skill_name"]:
+                    raise Problem("CARD_SKILL_MISMATCH", "CardKit 模板绑定不属于当前 Skill，请重新选择")
+                tref["revision"] = tmpl["revision"]
 
         return value
 
@@ -354,7 +364,7 @@ class Automations:
         result = SkillResult.model_validate_json(cleaned)
         value = json.loads(run["definition_json"])
 
-        from .cards import auto_spec, render
+        from .cards import auto_spec, render, render_template
 
         skill = await self.catalog.get(value["skill_name"], value["skill_version"])
         automatic, source, _ = auto_spec(result.model_dump(), skill["manifest"])
@@ -365,6 +375,25 @@ class Automations:
                 action["kind"] not in {"artifact", "feishu_app", "feishu_webhook"}
                 or action.get("card_mode") == "text"
             ):
+                continue
+            if action.get("card_mode") == "template":
+                tspec = action.get("_card_template_spec")
+                try:
+                    if not tspec:
+                        raise Problem("CARD_TEMPLATE_UNAVAILABLE", "CardKit 模板版本不可用")
+                    previews[action["id"]] = {
+                        **render_template(
+                            tspec,
+                            result.model_dump(),
+                            run_id=run["id"],
+                            task_name=value["name"],
+                            status="completed",
+                            strict=True,
+                        ),
+                        "source": "cardkit_template",
+                    }
+                except Problem as error:
+                    previews[action["id"]] = {"error": {"code": error.code, "message": error.message}}
                 continue
             spec = action.get("_card_spec") or default_spec
             try:

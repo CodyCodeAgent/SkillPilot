@@ -12,6 +12,7 @@ import {
   Code2,
   FileText,
   Folder,
+  FolderOpen,
   Loader2,
   LogOut,
   Play,
@@ -35,7 +36,8 @@ import {
 } from "./FeishuChannel";
 import { EngineDiscovery, EngineFields, engineNames } from "./EngineSetup";
 import "./style.css";
-import { WorkspaceHeader } from "./WorkspaceHeader";
+import { WorkspaceSidebar } from "./WorkspaceSidebar";
+import { SkillLibrary, SkillEditor, LocalSkillImportModal } from "./SkillLibrary";
 import "./workspace.css";
 import "./studio.css";
 
@@ -250,18 +252,21 @@ function App() {
     "loading",
   );
   const [page, setPage] = useState(pageFromHash);
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(() => pageFromHash() === "cards");
   const [username, setUsername] = useState("");
   const [skills, setSkills] = useState<Obj[]>([]);
   const [tasks, setTasks] = useState<Obj[]>([]);
   const [connections, setConnections] = useState<Obj[]>([]);
   const [runs, setRuns] = useState<Obj[]>([]);
   const [cardDesigns, setCardDesigns] = useState<Obj[]>([]);
+  const [cardTemplates, setCardTemplates] = useState<Obj[]>([]);
   const [deliveries, setDeliveries] = useState<Obj[]>([]);
   const [settings, setSettings] = useState<Obj>({});
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [taskEditor, setTaskEditor] = useState<Obj | null>(null);
   const [skillEditor, setSkillEditor] = useState<Obj | null>(null);
+  const [localImportOpen, setLocalImportOpen] = useState(false);
   const [connectionEditor, setConnectionEditor] = useState<Obj | null>(null);
   const [selectedRun, setSelectedRun] = useState<string | null>(() =>
     runFromHash(),
@@ -287,14 +292,18 @@ function App() {
     ]);
   }
   function navigate(value: string) {
-    setPage(value.split("?")[0]);
+    const next = value.split("?")[0];
+    setPage(next);
+    setSidebarCollapsed(next === "cards");
     setError("");
     window.location.hash = value;
     window.scrollTo({ top: 0, behavior: "auto" });
   }
   useEffect(() => {
     const update = () => {
-      setPage(pageFromHash());
+      const next = pageFromHash();
+      setPage(next);
+      setSidebarCollapsed(next === "cards");
       const run = runFromHash();
       if (run) setSelectedRun(run);
     };
@@ -302,7 +311,7 @@ function App() {
     return () => window.removeEventListener("hashchange", update);
   }, []);
   async function load() {
-    const [s, t, c, r, d, meta, cards] = await Promise.all([
+    const [s, t, c, r, d, meta, cards, tplRes] = await Promise.all([
       api("/skills"),
       api("/automations"),
       api("/connections"),
@@ -310,6 +319,7 @@ function App() {
       api("/deliveries"),
       api("/settings"),
       api("/cards/designs"),
+      api("/card-templates"),
     ]);
     setSkills(s.items);
     setTasks(t.items);
@@ -318,6 +328,7 @@ function App() {
     setDeliveries(d.items);
     setSettings(meta);
     setCardDesigns(cards.items);
+    setCardTemplates(tplRes.items || []);
   }
   useEffect(() => {
     api("/auth/session")
@@ -422,7 +433,9 @@ function App() {
   };
   return (
     <div className={`app-shell page-${page}`}>
-      <WorkspaceHeader page={page} username={username} settings={settings}
+      <WorkspaceSidebar page={page} username={username} settings={settings}
+        collapsed={sidebarCollapsed}
+        onToggleCollapse={() => setSidebarCollapsed((c) => !c)}
         onNavigate={navigate} onLogout={() => api("/auth/logout", "POST").then(() => {
           csrf = ""; setAuth("login");
         }).catch((e) => setError(e.message))} />
@@ -455,10 +468,16 @@ function App() {
               </Button>
             )}
             {page === "skills" && (
-              <Button className="primary" onClick={() => setSkillEditor({})}>
-                <Plus size={17} />
-                新建 Skill
-              </Button>
+              <>
+                <Button onClick={() => setLocalImportOpen(true)}>
+                  <FolderOpen size={17} />
+                  从本机导入
+                </Button>
+                <Button className="primary" onClick={() => setSkillEditor({})}>
+                  <Plus size={17} />
+                  新建 Skill
+                </Button>
+              </>
             )}
           </div>
         </header>}
@@ -671,59 +690,25 @@ function App() {
           </>
         )}
         {page === "skills" && (
-          <div className="skill-grid">
-            {skills.map((s) => (
-              <article className="skill-card" key={s.name}>
-                <span className="skill-icon">
-                  <BookOpen size={23} />
-                </span>
-                <div>
-                  <h2>{s.manifest.display_name}</h2>
-                  <p>{s.manifest.description}</p>
-                  <div className="skill-meta">
-                    {s.name}
-                    <span>版本 {short(s.version)}</span>
-                  </div>
-                  <div className="tool-pills">
-                    {s.manifest.allowed_tools.slice(0, 4).map((t: string) => (
-                      <span key={t}>{toolNames[t] || t}</span>
-                    ))}
-                  </div>
-                  <div className="card-actions">
-                    <Button
-                      onClick={() =>
-                        setTaskEditor({
-                          definition: {
-                            ...newDraft(),
-                            name: s.manifest.display_name,
-                            skill_name: s.name,
-                          },
-                        })
-                      }
-                    >
-                      用此 Skill 创建任务
-                      <ArrowRight size={14} />
-                    </Button>
-                    <button
-                      className="text-button"
-                      onClick={async () => {
-                        try {
-                          const v = await api(
-                            "/skills/" + s.name + "/versions/" + s.version,
-                          );
-                          setSkillEditor(v);
-                        } catch (e: any) {
-                          setError(e.message);
-                        }
-                      }}
-                    >
-                      查看 / 编辑
-                    </button>
-                  </div>
-                </div>
-              </article>
-            ))}
-          </div>
+          <SkillLibrary
+            skills={skills}
+            request={api}
+            onCreateTask={(s) =>
+              setTaskEditor({
+                definition: {
+                  ...newDraft(),
+                  name: s.manifest.display_name,
+                  skill_name: s.name,
+                },
+              })
+            }
+            onEditSkill={(v) => setSkillEditor(v)}
+            onSynced={(msg) => {
+              setNotice(msg);
+              load().catch((e) => setError(e.message));
+            }}
+            onError={(msg) => setError(msg)}
+          />
         )}
         {page === "runs" &&
           (runs.length ? (
@@ -962,6 +947,7 @@ function App() {
           skills={skills}
           connections={connections}
           cardDesigns={cardDesigns}
+          cardTemplates={cardTemplates}
           codex={settings.codex}
           onTargetCreated={targetCreated}
           saving={busy}
@@ -1000,6 +986,21 @@ function App() {
               );
               setSkillEditor(null);
             } catch { }
+          }}
+        />
+      )}
+      {localImportOpen && (
+        <LocalSkillImportModal
+          request={api}
+          onClose={() => setLocalImportOpen(false)}
+          onImported={(res) => {
+            setLocalImportOpen(false);
+            setNotice(`已从本机导入并发布「${res.manifest.display_name}」`);
+            load().catch((e) => setError(e.message));
+          }}
+          onOpenEditor={(draft) => {
+            setLocalImportOpen(false);
+            setSkillEditor(draft);
           }}
         />
       )}
@@ -1205,6 +1206,7 @@ function TaskEditor({
   connections,
   codex,
   cardDesigns = [],
+  cardTemplates = [],
   saving,
   onSave,
   onClose,
@@ -1231,6 +1233,12 @@ function TaskEditor({
   );
   const [cardRevision, setCardRevision] = useState<number | undefined>(
     v.actions.find((a: Obj) => a.target_id)?.card_design_ref?.revision,
+  );
+  const [templateId, setTemplateId] = useState(
+    v.actions.find((a: Obj) => a.target_id)?.card_template_ref?.id || "",
+  );
+  const [templateRevision, setTemplateRevision] = useState<number | undefined>(
+    v.actions.find((a: Obj) => a.target_id)?.card_template_ref?.revision,
   );
   const skill = skills.find((s: Obj) => s.name === v.skill_name);
   const set = (k: string, x: any) => setV({ ...v, [k]: x });
@@ -1270,6 +1278,13 @@ function TaskEditor({
                 ? {
                   id: cardId,
                   revision: cardRevision,
+                }
+                : null,
+            card_template_ref:
+              cardMode === "template"
+                ? {
+                  id: templateId,
+                  revision: templateRevision,
                 }
                 : null,
             when,
@@ -1694,6 +1709,7 @@ function TaskEditor({
                       自动 · 使用 Skill 默认样式或按结果生成
                     </option>
                     <option value="design">选择已保存的样式</option>
+                    <option value="template">CardKit 官方模板 · 绑定变量</option>
                     <option value="text">简版文本 · 兼容原正文模板</option>
                   </select>
                 </Field>
@@ -1724,6 +1740,42 @@ function TaskEditor({
                           </option>
                         )}
                       {cardDesigns
+                        .filter((d: Obj) => d.skill_name === v.skill_name)
+                        .map((d: Obj) => (
+                          <option key={d.id} value={`${d.id}@${d.revision}`}>
+                            {d.name} · 修订 {d.revision}
+                          </option>
+                        ))}
+                    </select>
+                  </Field>
+                )}
+                {cardMode === "template" && (
+                  <Field label="选择 CardKit 官方模板">
+                    <select
+                      value={templateId ? `${templateId}@${templateRevision}` : ""}
+                      required
+                      onChange={(e) => {
+                        const [id, revision] = e.target.value.split("@");
+                        setTemplateId(id);
+                        setTemplateRevision(
+                          revision ? Number(revision) : undefined,
+                        );
+                      }}
+                    >
+                      <option value="">请选择</option>
+                      {templateId &&
+                        templateRevision &&
+                        cardTemplates.some(
+                          (d: Obj) =>
+                            d.id === templateId &&
+                            d.skill_name === v.skill_name &&
+                            d.revision !== templateRevision,
+                        ) && (
+                          <option value={`${templateId}@${templateRevision}`}>
+                            保留当前固定模板 · 修订 {templateRevision}
+                          </option>
+                        )}
+                      {cardTemplates
                         .filter((d: Obj) => d.skill_name === v.skill_name)
                         .map((d: Obj) => (
                           <option key={d.id} value={`${d.id}@${d.revision}`}>
@@ -1825,177 +1877,6 @@ function TaskEditor({
           </label>
           <small>建议先保持停用，预览结果后再启用。</small>
         </div>
-      </form>
-    </Modal>
-  );
-}
-
-function SkillEditor({ value, saving, onSave, onClose }: any) {
-  const m = value.manifest || {};
-  const [name, setName] = useState(m.name || "");
-  const [display, setDisplay] = useState(m.display_name || "");
-  const [description, setDescription] = useState(m.description || "");
-  const [instructions, setInstructions] = useState(
-    value.instructions ||
-    "## 适用场景\n说明这个 Skill 要解决什么问题。\n\n## 执行方法\n说明 Agent 应使用哪些 CLI、脚本或 MCP 工具获取资料，以及如何判断和处理。\n\n## 输出要求\n用中文给出结果、依据与需要关注的事项。取数失败时明确说明，不能编造。",
-  );
-  const [files, setFiles] = useState<Obj[]>(
-    Object.entries(value.files || {}).map(([name, content]) => ({
-      name,
-      content,
-    })),
-  );
-  const [tools, setTools] = useState<string[]>(m.allowed_tools || []);
-  const [error, setError] = useState("");
-  return (
-    <Modal
-      wide
-      title={m.name ? "编辑 Skill · 发布新版本" : "新建 Skill"}
-      onClose={onClose}
-      footer={
-        <>
-          <span className="footer-note">
-            已有任务继续使用原版本，升级需显式选择。
-          </span>
-          <button onClick={onClose}>取消</button>
-          <Button className="primary" loading={saving} form="skill-form">
-            校验并发布
-          </Button>
-        </>
-      }
-    >
-      <form
-        id="skill-form"
-        onSubmit={(e) => {
-          e.preventDefault();
-          if (
-            files.some((f) => !f.name.trim()) ||
-            new Set(files.map((f) => f.name)).size !== files.length
-          ) {
-            setError("附加文件名需要非空且唯一");
-            return;
-          }
-          onSave({
-            manifest: {
-              ...m,
-              name,
-              display_name: display,
-              description,
-              allowed_tools: tools,
-            },
-            instructions,
-            files: Object.fromEntries(files.map((f) => [f.name, f.content])),
-          });
-        }}
-      >
-        <div className="form-grid">
-          <Field label="Skill 名称（英文 ID）">
-            <input
-              value={name}
-              disabled={!!m.name}
-              pattern="[a-z][a-z0-9-]{1,63}"
-              placeholder="例如 daily-brief"
-              onChange={(e) => setName(e.target.value)}
-              required
-            />
-          </Field>
-          <Field label="中文名称">
-            <input
-              value={display}
-              onChange={(e) => setDisplay(e.target.value)}
-              required
-            />
-          </Field>
-        </div>
-        <Field label="用途说明">
-          <input
-            value={description}
-            onChange={(e) => setDescription(e.target.value)}
-            required
-          />
-        </Field>
-        <Field
-          label="SKILL.md · 给 Agent 的执行说明"
-          hint="将取数方法、判断规则和处理步骤写在这里；支持引用包内 scripts/、references/ 等文件。"
-        >
-          <textarea
-            className="code skill-text"
-            rows={15}
-            value={instructions}
-            onChange={(e) => setInstructions(e.target.value)}
-            required
-          />
-        </Field>
-        <details>
-          <summary>Cody SDK 工具范围与附加文件</summary>
-          <p className="muted">
-            不勾选时使用运行环境授予的工具；勾选后进一步缩小范围。
-          </p>
-          <div className="tool-checks">
-            {Object.entries(toolNames).map(([key, label]) => (
-              <label key={key}>
-                <input
-                  type="checkbox"
-                  checked={tools.includes(key)}
-                  onChange={(e) =>
-                    setTools(
-                      e.target.checked
-                        ? [...tools, key]
-                        : tools.filter((t) => t !== key),
-                    )
-                  }
-                />
-                {label}
-              </label>
-            ))}
-          </div>
-          {files.map((f, i) => (
-            <div className="file-editor" key={i}>
-              <div>
-                <input
-                  aria-label="附加文件路径"
-                  value={f.name}
-                  placeholder="scripts/collect.py"
-                  onChange={(e) =>
-                    setFiles(
-                      files.map((x, j) =>
-                        j === i ? { ...x, name: e.target.value } : x,
-                      ),
-                    )
-                  }
-                />
-                <button
-                  type="button"
-                  aria-label="移除附加文件"
-                  onClick={() => setFiles(files.filter((_, j) => j !== i))}
-                >
-                  <X size={15} />
-                </button>
-              </div>
-              <textarea
-                className="code"
-                rows={8}
-                aria-label="附加文件内容"
-                value={f.content}
-                onChange={(e) =>
-                  setFiles(
-                    files.map((x, j) =>
-                      j === i ? { ...x, content: e.target.value } : x,
-                    ),
-                  )
-                }
-              />
-            </div>
-          ))}
-          <button
-            type="button"
-            onClick={() => setFiles([...files, { name: "", content: "" }])}
-          >
-            <Plus size={15} />
-            添加脚本或参考文件
-          </button>
-        </details>
-        {error && <p className="form-error">{error}</p>}
       </form>
     </Modal>
   );

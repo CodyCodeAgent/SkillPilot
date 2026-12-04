@@ -17,7 +17,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field
 
 from . import APP_NAME, __version__
-from .card_models import CardSpec
+from .card_models import CardSpec, CardTemplateSpec
 from .card_refinements import RefinementRequest
 from .config import Settings
 from .domain import ConnectionInput, Problem, RunRequest, SkillPublish, TaskDefinition, TaskUpdate
@@ -64,6 +64,30 @@ class CardSave(CardPreview):
 
 class CardTest(CardPreview):
     target_id: str = Field(min_length=1, max_length=100)
+
+
+class CardTemplatePreview(CardSource):
+    spec: CardTemplateSpec
+
+
+class CardTemplateSave(CardTemplatePreview):
+    name: str = Field(min_length=1, max_length=100)
+    expected_revision: int | None = Field(default=None, ge=1)
+
+
+class CardTemplateTest(CardTemplatePreview):
+    target_id: str = Field(min_length=1, max_length=100)
+
+
+class LocalSkillInspect(Payload):
+    source_path: str = Field(min_length=1, max_length=4096)
+
+
+class LocalSkillImport(LocalSkillInspect):
+    name: str | None = Field(default=None, pattern=r"^[a-z][a-z0-9-]{1,63}$")
+    display_name: str | None = Field(default=None, min_length=1, max_length=80)
+    description: str | None = Field(default=None, max_length=1000)
+    allowed_tools: list[str] | None = None
 
 
 class FeishuCLIConfig(Payload):
@@ -315,6 +339,34 @@ def create_app(settings: Settings | None = None, workers=True, static_dir: Path 
     @app.get(API + "/skills")
     async def skills():
         return {"items": await runtime.catalog.list()}
+
+    @app.get(API + "/skills/local")
+    async def local_skills(path: str | None = None):
+        workspaces = [str(settings.data_dir / "workspace")]
+        for conn in await runtime.vault.list():
+            if conn["kind"] == "environment" and conn["config"].get("workdir"):
+                workspaces.append(conn["config"]["workdir"])
+        return await runtime.catalog.discover_local(custom_path=path, workspace=workspaces)
+
+    @app.post(API + "/skills/local/inspect")
+    async def inspect_local_skill(value: LocalSkillInspect):
+        return await runtime.catalog.inspect_local(value.source_path)
+
+    @app.post(API + "/skills/local/import", status_code=201)
+    async def import_local_skill(value: LocalSkillImport):
+        return public_skill(
+            await runtime.catalog.import_local(
+                value.source_path,
+                name=value.name,
+                display_name=value.display_name,
+                description=value.description,
+                allowed_tools=value.allowed_tools,
+            )
+        )
+
+    @app.post(API + "/skills/{name}/sync-local", status_code=201)
+    async def sync_local_skill(name: str):
+        return public_skill(await runtime.catalog.sync_local(name))
 
     @app.post(API + "/skills/{name}/versions", status_code=201)
     async def publish(name: str, value: SkillPublish):
@@ -571,6 +623,73 @@ def create_app(settings: Settings | None = None, workers=True, static_dir: Path 
             )
         )
         return {"status": outcome[0], "receipt": outcome[1], "message": outcome[2]}
+
+    @app.get(API + "/card-templates")
+    async def card_templates():
+        return {"items": await runtime.cards.list_templates()}
+
+    @app.get(API + "/card-templates/{template_ref_id}")
+    async def card_template(template_ref_id: str, revision: int | None = None):
+        return await runtime.cards.get_template(template_ref_id, revision)
+
+    @app.post(API + "/card-templates/preview")
+    async def preview_card_template(value: CardTemplatePreview):
+        return await runtime.cards.preview_template(
+            value.skill_name, value.spec, value.source_run_id, value.sample_result
+        )
+
+    @app.post(API + "/card-templates", status_code=201)
+    async def save_card_template(value: CardTemplateSave):
+        return await runtime.cards.save_template(value)
+
+    @app.put(API + "/card-templates/{template_ref_id}")
+    async def edit_card_template(template_ref_id: str, value: CardTemplateSave):
+        return await runtime.cards.save_template(value, template_ref_id)
+
+    @app.post(API + "/card-templates/test")
+    async def test_card_template(value: CardTemplateTest):
+        target = await runtime.vault.get(value.target_id, reveal=True)
+        if target["kind"] not in {"feishu_app", "feishu_webhook"}:
+            raise Problem("INVALID_CARD_TARGET", "测试发送只支持飞书应用机器人或群机器人")
+        _, result, source = await runtime.cards.source(
+            value.skill_name, value.source_run_id, value.sample_result
+        )
+        from .cards import render_template
+
+        preview = render_template(
+            value.spec,
+            result,
+            run_id=value.source_run_id or "",
+            task_name=source.get("task_name", ""),
+            status="test",
+            strict=True,
+        )
+        outcome = await runtime.delivery.send_target(
+            target,
+            {
+                "kind": target["kind"],
+                "title": result.get("title", value.skill_name),
+                "body": result.get("body", ""),
+                "run_id": value.source_run_id or "card-template-test",
+                "status": "test",
+                "feishu_card": preview["feishu_card"],
+            },
+            new_id("cardtest"),
+        )
+        await runtime.store.write(
+            lambda db: audit(
+                db,
+                "card_template.test_sent",
+                value.target_id,
+                {"status": outcome[0], "receipt": outcome[1]},
+            )
+        )
+        return {
+            "status": outcome[0],
+            "receipt": outcome[1],
+            "message": outcome[2],
+            "preview": preview,
+        }
 
     @app.get(API + "/connections")
     async def connections():

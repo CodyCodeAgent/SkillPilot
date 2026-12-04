@@ -101,8 +101,9 @@ class Action(Model):
     when: Literal["always", "on_event"] = "always"
     event_types: list[str] = Field(default_factory=list)
     template: str = Field(default="{{title}}\n\n{{body}}", max_length=32768)
-    card_mode: Literal["auto", "design", "text"] = "auto"
+    card_mode: Literal["auto", "design", "template", "text"] = "auto"
     card_design_ref: Ref | None = None
+    card_template_ref: Ref | None = None
 
     @model_validator(mode="after")
     def target(self):
@@ -110,6 +111,8 @@ class Action(Model):
             raise ValueError("外部动作需要选择发送目标")
         if self.card_mode == "design" and not self.card_design_ref:
             raise ValueError("请选择固定卡片样式")
+        if self.card_mode == "template" and not self.card_template_ref:
+            raise ValueError("请选择固定 CardKit 官方模板")
         variables = re.findall(r"\{\{(.*?)\}\}", self.template)
         if any(v not in {"title", "body", "run_id", "source_time"} for v in variables):
             raise ValueError("模板仅支持 title、body、run_id、source_time")

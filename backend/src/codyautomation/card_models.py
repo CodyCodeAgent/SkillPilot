@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 import re
-from typing import Literal
+from typing import Any, Literal
 from urllib.parse import urlsplit
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
@@ -121,4 +121,47 @@ class CardSpec(CardModel):
             raise ValueError("卡片区块 ID 必须唯一")
         if sum(block.kind in {"bar", "line", "funnel"} for block in self.blocks) > 3:
             raise ValueError("单张卡片最多使用三个图表")
+        return self
+
+
+
+class TemplateVariable(CardModel):
+    name: str = Field(pattern=r"^[A-Za-z_][A-Za-z0-9_]{0,63}$")
+    kind: Literal["string", "number", "boolean", "object", "array"] = "string"
+    required: bool = False
+    path: str = Field(default="", max_length=300)
+    default: Any = None
+    description: str = Field(default="", max_length=200)
+    _path = field_validator("path")(valid_path)
+
+
+class CardTemplateSpec(CardModel):
+    schema_version: Literal[1] = 1
+    provider: Literal["feishu_cardkit"] = "feishu_cardkit"
+    template_id: str = Field(pattern=r"^[A-Za-z0-9_-]{4,128}$")
+    template_version_name: str = Field(min_length=1, max_length=64)
+    editor_url: str = Field(default="", max_length=2048)
+    variables: list[TemplateVariable] = Field(default_factory=list, max_length=50)
+
+    @field_validator("template_version_name")
+    @classmethod
+    def check_version_name(cls, value):
+        trimmed = value.strip()
+        if not trimmed or any(ch in trimmed for ch in ("\n", "\r", "\x00")):
+            raise ValueError("请填写明确的 CardKit 模板版本号，不能留空")
+        return trimmed
+
+    @field_validator("editor_url")
+    @classmethod
+    def safe_editor_url(cls, value):
+        if value:
+            parts = urlsplit(value)
+            if parts.scheme not in {"http", "https"} or not parts.hostname or parts.username or parts.password:
+                raise ValueError("官方编辑链接需为不含账号密码的 HTTP(S) 地址")
+        return value.strip()
+
+    @model_validator(mode="after")
+    def unique_vars(self):
+        if len({v.name for v in self.variables}) != len(self.variables):
+            raise ValueError("CardKit 模板变量名不能重复")
         return self

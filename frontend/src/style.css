@@ -18,7 +18,7 @@
 
 .system-guide {
   display: grid;
-  grid-template-columns: 174px minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1fr) 174px;
   gap: 32px;
   align-items: start;
 }
@@ -149,7 +149,7 @@
 .guide-faq summary { cursor: pointer; font-weight: 500; line-height: 1.8; }
 .guide-faq details p { color: #526970; font-size: 13px; margin: 12px 0 0; }
 @media (max-width: 1150px) {
-  .system-guide { grid-template-columns: 150px minmax(0, 1fr); gap: 24px; }
+  .system-guide { grid-template-columns: minmax(0, 1fr) 150px; gap: 24px; }
   .guide-concepts > div { grid-template-columns: 112px minmax(0, 1fr); gap: 12px 18px; }
   .guide-concept-action { grid-column: 2; }
   .guide-flow { grid-template-columns: 1fr; gap: 0; }

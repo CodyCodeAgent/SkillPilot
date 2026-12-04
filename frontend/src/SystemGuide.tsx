@@ -132,20 +132,6 @@ export function SystemGuide({
 
   return (
     <div className="system-guide" ref={root}>
-      <nav className="guide-toc" aria-label="说明目录">
-        <span>阅读导航</span>
-        {sections.map(([id, title]) => (
-          <button
-            key={id}
-            className={section === id ? "selected" : ""}
-            onClick={() => jump(id)}
-          >
-            {title}
-            <ChevronRight size={14} aria-hidden="true" />
-          </button>
-        ))}
-      </nav>
-
       <div className="guide-content">
         <section
           id="guide-concepts"
@@ -685,6 +671,20 @@ export function SystemGuide({
           </div>
         </section>
       </div>
+
+      <nav className="guide-toc" aria-label="说明目录">
+        <span>阅读导航</span>
+        {sections.map(([id, title]) => (
+          <button
+            key={id}
+            className={section === id ? "selected" : ""}
+            onClick={() => jump(id)}
+          >
+            {title}
+            <ChevronRight size={14} aria-hidden="true" />
+          </button>
+        ))}
+      </nav>
     </div>
   );
 }
