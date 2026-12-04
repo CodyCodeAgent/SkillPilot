@@ -38,7 +38,8 @@ elif args[:2]==['im','+chat-list']:
     if state.get('groups_denied'):
         emit({'ok':False,'error':{'code':99991672}});raise SystemExit(1)
     rows=[{'chat_id':'oc_third','name':'第三个通知群'}] if '--page-token' in args else [{'chat_id':'oc_test_group','name':'通知联调测试群'},{'chat_id':'oc_daily_group','name':'业务日报群'}]
-    emit({'ok':True,'data':{'chats':rows,'has_more':'--page-token' not in args,'page_token':'next' if '--page-token' not in args else ''}})
+    page={'chats':rows,'has_more':'--page-token' not in args,'page_token':'next' if '--page-token' not in args else ''}
+    emit({'ok':True,'data':state.get('group_page',page)})
 elif args[:3]==['auth','login','--scope']:
     emit({'device_code':'synthetic-device-secret','verification_url':'https://accounts.feishu.cn/oauth/test?opaque=abc%2Bdef','expires_in':300,'access_token':'not-returned'})
 elif args[:3]==['auth','login','--device-code']:
@@ -85,6 +86,26 @@ async def test_group_selection_pins_sender_group_and_supports_pagination(feishu)
     assert target["config"]["app_id"] == "cli_test"
     assert target["config"]["cli_profile"] == "test-profile"
     assert (await feishu.target("oc_third", "next"))["id"] == target["id"]
+
+
+@pytest.mark.parametrize("group_page", [{"chats": None, "has_more": False}, {"items": None}])
+async def test_group_list_treats_null_as_an_empty_page(feishu, lark_cli, group_page):
+    (lark_cli.parent / "feishu-state.json").write_text(
+        json.dumps({"logged_in": True, "app_id": "cli_test", "group_page": group_page})
+    )
+    groups = await feishu.groups()
+    assert groups["items"] == [] and groups["next_cursor"] is None
+    with pytest.raises(Problem, match="该群不在"):
+        await feishu.target("oc_test_group")
+
+
+async def test_group_list_rejects_malformed_non_null_rows(feishu, lark_cli):
+    (lark_cli.parent / "feishu-state.json").write_text(
+        json.dumps({"logged_in": True, "app_id": "cli_test", "group_page": {"chats": "invalid"}})
+    )
+    with pytest.raises(Problem) as error:
+        await feishu.groups()
+    assert error.value.code == "LARK_INVALID_OUTPUT" and error.value.status == 502
 
 
 async def test_device_login_exact_qr_owner_and_secret_isolation(feishu, lark_cli):

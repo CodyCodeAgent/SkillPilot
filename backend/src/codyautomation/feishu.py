@@ -174,11 +174,16 @@ class Feishu:
             args += ["--page-token", cursor]
         result, code = await self.command(args, profile=status["profile"])
         data = self.data(result, code)
+        if not isinstance(data, dict):
+            raise Problem("LARK_INVALID_OUTPUT", "飞书 CLI 群列表响应格式无效", 502)
+        rows = data.get("chats", data.get("items"))
+        if rows is not None and not isinstance(rows, list):
+            raise Problem("LARK_INVALID_OUTPUT", "飞书 CLI 群列表响应格式无效", 502)
         return {
             "items": [
                 {"chat_id": row["chat_id"], "name": row.get("name") or row["chat_id"]}
-                for row in data.get("chats", data.get("items", []))
-                if row.get("chat_id")
+                for row in rows or []
+                if isinstance(row, dict) and row.get("chat_id")
             ],
             "next_cursor": data.get("page_token") if data.get("has_more") else None,
             "identity": identity,
