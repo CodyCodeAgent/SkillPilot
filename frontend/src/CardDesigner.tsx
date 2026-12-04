@@ -1,5 +1,12 @@
 import React, { useEffect, useId, useRef, useState } from "react";
 import {
+  ArrowLeft,
+  BookOpen,
+  LayoutGrid,
+  ListTree,
+  Minus,
+  Settings2,
+  MessageSquare,
   ArrowDown,
   ArrowUp,
   Check,
@@ -29,10 +36,10 @@ function canonicalSpec(value: Obj) {
   return JSON.stringify(value, (_, entry) =>
     entry && typeof entry === "object" && !Array.isArray(entry)
       ? Object.fromEntries(
-          Object.keys(entry)
-            .sort()
-            .map((key) => [key, entry[key]]),
-        )
+        Object.keys(entry)
+          .sort()
+          .map((key) => [key, entry[key]]),
+      )
       : entry,
   );
 }
@@ -69,11 +76,11 @@ function Field({ label, hint, children }: any) {
       <label htmlFor={id}>{label}</label>
       {React.Children.map(children, (child) =>
         React.isValidElement(child) &&
-        ["input", "select", "textarea"].includes(String(child.type))
+          ["input", "select", "textarea"].includes(String(child.type))
           ? React.cloneElement(child as React.ReactElement<any>, {
-              id,
-              "aria-label": label,
-            })
+            id,
+            "aria-label": label,
+          })
           : child,
       )}
       {hint && <small>{hint}</small>}
@@ -170,10 +177,10 @@ function ChartPreview({ block }: { block: Obj }) {
           {(index === 0 ||
             index === points.length - 1 ||
             points.length < 6) && (
-            <text x={point[0]} y="190" textAnchor="middle">
-              {String(points[index].label).slice(0, 12)}
-            </text>
-          )}
+              <text x={point[0]} y="190" textAnchor="middle">
+                {String(points[index].label).slice(0, 12)}
+              </text>
+            )}
         </g>
       ))}
     </svg>
@@ -351,7 +358,7 @@ export function CardDesigner({
   const [name, setName] = useState("");
   const [asDefault, setAsDefault] = useState(true);
   const [preview, setPreview] = useState<Obj | null>(null);
-  const [tab, setTab] = useState("basic");
+  const [tab, setTab] = useState("outline");
   const [busy, setBusy] = useState("");
   const [updating, setUpdating] = useState(false);
   const [error, setError] = useState("");
@@ -365,6 +372,26 @@ export function CardDesigner({
   const [testTarget, setTestTarget] = useState("");
   const [testFeedback, setTestFeedback] = useState<Obj | null>(null);
   const [confirmTest, setConfirmTest] = useState(false);
+  const [testOpen, setTestOpen] = useState(false);
+  const [zoom, setZoom] = useState(100);
+  const previewScroll = useRef<HTMLDivElement>(null);
+  const [previewPosition, setPreviewPosition] = useState({ overflow: false, percent: 0 });
+  function syncPreviewPosition() {
+    const node = previewScroll.current;
+    if (!node) return;
+    const distance = node.scrollHeight - node.clientHeight;
+    const value = { overflow: distance > 3, percent: distance > 3 ? Math.round(node.scrollTop / distance * 100) : 0 };
+    setPreviewPosition((previous) => previous.overflow === value.overflow && previous.percent === value.percent ? previous : value);
+  }
+  useEffect(() => {
+    const node = previewScroll.current;
+    if (!node) return;
+    syncPreviewPosition();
+    const observer = new ResizeObserver(syncPreviewPosition);
+    observer.observe(node);
+    if (node.firstElementChild) observer.observe(node.firstElementChild);
+    return () => observer.disconnect();
+  }, [preview?.view, zoom]);
   const initialized = useRef(false);
   const loading = useRef(0);
   const sending = useRef(false);
@@ -450,7 +477,7 @@ export function CardDesigner({
     setPreview(null);
     setDesign(null);
     setSpec(null);
-    setTab("basic");
+    setTab("outline");
     setConfirmTest(false);
     try {
       const available = initialDesigns || designs;
@@ -478,7 +505,7 @@ export function CardDesigner({
       setPreview(generated);
       setName(
         (skills.find((s) => s.name === value)?.manifest.display_name || value) +
-          " · 通知卡片",
+        " · 通知卡片",
       );
       setAsDefault(true);
       setDirty(true);
@@ -702,13 +729,11 @@ export function CardDesigner({
   const sourceDate = sourceCreated ? new Date(sourceCreated) : null;
   return (
     <div className="card-designer">
-      <div className="card-designer-toolbar">
-        <div>
-          <Layers3 size={20} />
-          <strong>{design ? `修订 ${design.revision}` : "新卡片设计"}</strong>
-          <span className={dirty ? "card-unsaved" : "card-saved"}>
-            {dirty ? "未保存" : "已保存"}
-          </span>
+      <header className="card-designer-toolbar studio-heading">
+        <div className="studio-heading-main">
+          <div className="studio-heading-title"><h1>{skills.find((item) => item.name === skillName)?.manifest.display_name || "卡片设计"}</h1><span>卡片设计</span></div>
+          <div className="studio-design-state"><span>{design?.name || name || "新卡片设计"}</span><span>{design ? `r${design.revision}` : "草稿"}</span>
+            <span className={dirty ? "card-unsaved" : "card-saved"}>{dirty ? "尚未保存" : "已保存"}</span></div>
         </div>
         <div className="row-actions">
           <button disabled={!spec || !!busy} onClick={suggest}>
@@ -716,14 +741,15 @@ export function CardDesigner({
           </button>
           <button
             disabled={!spec || (!!busy && busy !== "refine")}
-            onClick={() => setTab("natural")}
+            onClick={() => document.getElementById("card-design-instruction")?.focus()}
+            aria-label="自然语言调整"
+            title="聚焦自然语言输入"
           >
             {busy === "refine" ? (
               <Loader2 size={16} className="spin" />
             ) : (
-              <Sparkles size={16} />
+              <MessageSquare size={16} />
             )}
-            自然语言调整
           </button>
           <button
             disabled={!spec || !!busy || !!jsonError || jsonPending}
@@ -745,78 +771,7 @@ export function CardDesigner({
             保存样式
           </button>
         </div>
-      </div>
-      <div className="card-source-controls">
-        <Field label="选择 Skill">
-          <select
-            disabled={busy === "refine"}
-            value={skillName}
-            onChange={(e) => chooseSkill(e.target.value)}
-          >
-            {skills.map((s) => (
-              <option key={s.name} value={s.name}>
-                {s.manifest.display_name}
-              </option>
-            ))}
-          </select>
-        </Field>
-        <Field label="预览数据">
-          <select
-            disabled={busy === "refine"}
-            value={source}
-            onChange={(e) => {
-              cancelJSON();
-              setSource(e.target.value);
-              setDirty(true);
-            }}
-          >
-            <option value="">暂无数据 · 展示字段占位</option>
-            {sources.map((s) => (
-              <option key={s.id} value={s.id}>
-                {new Date(s.created_at).toLocaleString("zh-CN", {
-                  hourCycle: "h23",
-                })}{" "}
-                · {s.task_name} · {s.title}
-              </option>
-            ))}
-            <option value="sample">粘贴样例结果 JSON</option>
-          </select>
-        </Field>
-        <Field label="已保存样式">
-          <select
-            disabled={busy === "refine"}
-            value={design?.id || ""}
-            onChange={(e) =>
-              e.target.value
-                ? loadDesign(e.target.value)
-                : (setDesign(null), setDirty(true))
-            }
-          >
-            <option value="">当前新设计</option>
-            {selectedDesigns.map((d) => (
-              <option key={d.id} value={d.id}>
-                {d.name} · r{d.revision}
-                {d.is_default ? " · Skill 默认" : ""}
-              </option>
-            ))}
-          </select>
-        </Field>
-      </div>
-      {source === "sample" && (
-        <details className="card-sample-editor" open>
-          <summary>样例结果 JSON · 仅用于设计预览</summary>
-          <textarea
-            aria-label="样例结果 JSON"
-            disabled={busy === "refine"}
-            value={sample}
-            spellCheck={false}
-            onChange={(e) => {
-              setSample(e.target.value);
-              setDirty(true);
-            }}
-          />
-        </details>
-      )}
+      </header>
       {(error || jsonError) && (
         <div className="banner error" role="alert">
           {jsonError || error}
@@ -833,508 +788,551 @@ export function CardDesigner({
         </p>
       )}
       {!spec ? (
-        <div className="inline-empty">
-          <Loader2 size={20} className="spin" />
-          {error ? "请更换数据或刷新后重试。" : "正在准备卡片设计…"}
+        <div className="studio-initial-empty">
+          <Field label="选择 Skill"><select value={skillName} onChange={(e) => chooseSkill(e.target.value)}>{skills.map((item) => <option key={item.name} value={item.name}>{item.manifest.display_name}</option>)}</select></Field>
+          <div className="inline-empty"><Loader2 size={20} className="spin" />{error ? "卡片准备未完成，请更换 Skill 或重新加载。" : "正在准备卡片设计…"}</div>
+          {error && <button onClick={() => chooseSkill(skillName)}>重新加载</button>}
         </div>
       ) : (
         <div className="card-builder-grid">
-          <section
-            className={`card-properties ${tab === "natural" ? "card-natural-mode" : ""}`}
-            aria-label="卡片样式编辑"
-          >
-            <div className="card-editor-tabs" role="tablist">
-              {[
-                ["basic", "基础样式"],
-                ["natural", "自然语言"],
-                ["metrics", "指标"],
-                ["blocks", "内容区块"],
-                ["json", "JSON"],
-              ].map(([id, label]) => (
-                <button
-                  role="tab"
-                  aria-selected={tab === id}
-                  key={id}
-                  onClick={() => setTab(id)}
-                >
-                  {label}
-                </button>
-              ))}
+          <section className="card-properties" aria-label="卡片样式编辑">
+            <div className="studio-outline-heading">
+              {tab === "outline" ? <strong>卡片内容</strong> : <button onClick={() => setTab("outline")}><ArrowLeft size={14} />卡片内容</button>}
+              <span>{spec.metrics.length} 个指标</span>
             </div>
-            <fieldset
-              className="card-property-content"
-              disabled={busy === "refine" && tab !== "natural"}
-            >
-              <div hidden={tab !== "natural"}>
-                <CardRefinement
-                  key={skillName + ":" + source}
-                  request={request}
-                  skillName={skillName}
-                  sourceKey={source}
-                  sourcePayload={sourcePayload}
-                  spec={spec}
-                  connections={targets}
-                  preferred={preview?.source}
-                  onBusy={(active) => {
-                    if (active) setNotice("");
-                    setBusy((current) =>
-                      active ? "refine" : current === "refine" ? "" : current,
-                    );
-                  }}
-                  onFeedback={(message) => {
-                    setNoticeKind("warning");
-                    setNotice("调整未完成，当前草稿保留：" + message);
-                  }}
-                  canUndo={refineUndo.length > 0}
-                  onUndo={() => {
-                    const previous = refineUndo[refineUndo.length - 1];
-                    if (previous) {
-                      setRefineUndo(refineUndo.slice(0, -1));
-                      changeSpec(previous, true);
-                      setNotice("已撤回上次布局调整，尚未保存。");
-                    }
-                  }}
-                  onApply={(value) => {
-                    if (canonicalSpec(spec) === canonicalSpec(value.spec)) {
-                      setNoticeKind("warning");
-                      setNotice(
-                        "本轮没有改变当前布局，可以继续描述想改的地方。",
-                      );
-                      return;
-                    }
-                    setRefineUndo((previous) => [...previous.slice(-9), spec]);
-                    changeSpec(value.spec, true);
-                    setPreview(value);
-                    setNoticeKind("success");
-                    setNotice("模型调整已加入预览，点击保存后生效。");
-                  }}
-                />
-              </div>
-              {tab === "basic" && (
-                <>
-                  <Field label="样式名称">
-                    <input
-                      value={name}
-                      maxLength={100}
-                      onChange={(e) => {
-                        setName(e.target.value);
-                        setDirty(true);
-                      }}
-                    />
-                  </Field>
-                  <Field label="标题主题">
-                    <select
-                      value={spec.theme}
-                      onChange={(e) => set("theme", e.target.value)}
-                    >
-                      {Object.entries(themes).map(([value, label]) => (
-                        <option key={value} value={value}>
-                          {String(label)}
-                        </option>
-                      ))}
-                    </select>
-                  </Field>
-                  <Field
-                    label="固定标题（可选）"
-                    hint="留空使用每次运行的标题；动态指标通过字段绑定。"
+            {tab === "outline" && <div className="studio-outline-view">
+              <nav className="studio-outline" aria-label="卡片内容结构">
+                <button onClick={() => setTab("basic")}><Settings2 size={16} />标题与基础样式</button>
+                <button onClick={() => setTab("metrics")}><LayoutGrid size={16} />关键指标<span>{spec.metrics.length}</span></button>
+                {spec.blocks.map((block: Obj) => <button key={block.id} onClick={() => {
+                  setTab("blocks"); window.setTimeout(() => document.getElementById("card-edit-" + block.id)?.scrollIntoView({ block: "nearest" }), 0);
+                }}><ListTree size={16} /><span className="studio-block-name">{block.title || kinds[block.kind] || "内容区块"}</span></button>)}
+                <button onClick={() => setTab("json")}><BookOpen size={16} />JSON 与字段绑定</button>
+              </nav>
+              <div className="studio-context-label">设计上下文</div>
+              <div className="card-source-controls">
+                <Field label="选择 Skill">
+                  <select
+                    disabled={busy === "refine"}
+                    value={skillName}
+                    onChange={(e) => chooseSkill(e.target.value)}
                   >
-                    <input
-                      value={spec.title_text || ""}
-                      maxLength={160}
-                      onChange={(e) => set("title_text", e.target.value)}
-                    />
-                  </Field>
-                  <Field label="每行指标数量">
-                    <select
-                      value={spec.columns}
-                      onChange={(e) => set("columns", Number(e.target.value))}
-                    >
-                      {[2, 3, 4].map((n) => (
-                        <option key={n} value={n}>
-                          {n} 列
-                        </option>
-                      ))}
-                    </select>
-                  </Field>
-                  <Field label="副标题字段">
-                    <select
-                      value={spec.subtitle_path || ""}
-                      onChange={(e) => set("subtitle_path", e.target.value)}
-                    >
-                      <option value="">不显示</option>
-                      {options(["string", "number"])}
-                    </select>
-                  </Field>
-                  <Field
-                    label="报告站点地址"
-                    hint="保存后，发送的卡片可跳转到报告与运行详情；请使用接收者能访问的地址。"
-                  >
-                    <input
-                      type="url"
-                      placeholder={window.location.origin}
-                      value={spec.report_base_url || ""}
-                      onChange={(e) => set("report_base_url", e.target.value)}
-                    />
-                    <button
-                      type="button"
-                      className="text-button"
-                      onClick={() =>
-                        set("report_base_url", window.location.origin)
-                      }
-                    >
-                      使用当前站点地址
-                    </button>
-                  </Field>
-                  <label className="check-row">
-                    <input
-                      type="checkbox"
-                      checked={asDefault}
-                      onChange={(e) => {
-                        setAsDefault(e.target.checked);
-                        setDirty(true);
-                      }}
-                    />
-                    作为此 Skill 的默认样式
-                  </label>
-                  <label className="check-row">
-                    <input
-                      type="checkbox"
-                      checked={spec.show_warnings}
-                      onChange={(e) => set("show_warnings", e.target.checked)}
-                    />
-                    显示数据与口径提示
-                  </label>
-                  <label className="check-row">
-                    <input
-                      type="checkbox"
-                      checked={spec.show_report}
-                      onChange={(e) => set("show_report", e.target.checked)}
-                    />
-                    附加可折叠的报告节选
-                  </label>
-                </>
-              )}
-              {tab === "metrics" && (
-                <>
-                  <details className="card-quick-order" open>
-                    <summary>快速调整指标顺序</summary>
-                    {(spec.metrics || []).map((metric: Obj, index: number) => (
-                      <div key={index}>
-                        <span>
-                          {index + 1}. {metric.label}
-                        </span>
-                        <button
-                          aria-label={`快速上移指标 ${index + 1}`}
-                          disabled={index === 0}
-                          onClick={() => move("metrics", index, -1)}
-                        >
-                          <ArrowUp size={14} />
-                        </button>
-                        <button
-                          aria-label={`快速下移指标 ${index + 1}`}
-                          disabled={index === spec.metrics.length - 1}
-                          onClick={() => move("metrics", index, 1)}
-                        >
-                          <ArrowDown size={14} />
-                        </button>
-                      </div>
+                    {skills.map((s) => (
+                      <option key={s.name} value={s.name}>
+                        {s.manifest.display_name}
+                      </option>
                     ))}
-                  </details>
-                  <p className="card-control-help">
-                    指标直接绑定结果字段；缺失值显示“未提供”。口径与单位沿用
-                    Skill，可在这里调整展示。
-                  </p>
-                  {(spec.metrics || []).map((metric: Obj, index: number) => (
-                    <div className="card-item-editor" key={index}>
-                      <div className="card-item-head">
-                        <strong>指标 {index + 1}</strong>
-                        <div>
+                  </select>
+                </Field>
+                <Field label="预览数据">
+                  <select
+                    disabled={busy === "refine"}
+                    value={source}
+                    onChange={(e) => {
+                      cancelJSON();
+                      setSource(e.target.value);
+                      setDirty(true);
+                    }}
+                  >
+                    <option value="">暂无数据 · 展示字段占位</option>
+                    {sources.map((s) => (
+                      <option key={s.id} value={s.id}>
+                        {new Date(s.created_at).toLocaleString("zh-CN", {
+                          hourCycle: "h23",
+                        })}{" "}
+                        · {s.task_name} · {s.title}
+                      </option>
+                    ))}
+                    <option value="sample">粘贴样例结果 JSON</option>
+                  </select>
+                </Field>
+                <Field label="已保存样式">
+                  <select
+                    disabled={busy === "refine"}
+                    value={design?.id || ""}
+                    onChange={(e) =>
+                      e.target.value
+                        ? loadDesign(e.target.value)
+                        : (setDesign(null), setDirty(true))
+                    }
+                  >
+                    <option value="">当前新设计</option>
+                    {selectedDesigns.map((d) => (
+                      <option key={d.id} value={d.id}>
+                        {d.name} · r{d.revision}
+                        {d.is_default ? " · Skill 默认" : ""}
+                      </option>
+                    ))}
+                  </select>
+                </Field>
+              </div>
+              {source === "sample" && (
+                <details className="card-sample-editor" open>
+                  <summary>样例结果 JSON · 仅用于设计预览</summary>
+                  <textarea
+                    aria-label="样例结果 JSON"
+                    disabled={busy === "refine"}
+                    value={sample}
+                    spellCheck={false}
+                    onChange={(e) => {
+                      setSample(e.target.value);
+                      setDirty(true);
+                    }}
+                  />
+                </details>
+              )}
+
+              <div className="studio-target-context"><span>测试通知目标</span><strong>{testTarget ? destinationLabel(targets.find((item) => item.id === testTarget)) : "尚未选择"}</strong><button className="text-button" onClick={() => setTestOpen(true)}>选择通知目标</button></div>
+            </div>}
+            <div className="studio-property-editor" hidden={tab === "outline"}>
+
+              <div className="card-editor-tabs" role="tablist">
+                {[
+                  ["basic", "基础样式"],
+                  ["metrics", "指标"],
+                  ["blocks", "内容区块"],
+                  ["json", "JSON"],
+                ].map(([id, label]) => (
+                  <button
+                    role="tab"
+                    aria-selected={tab === id}
+                    key={id}
+                    onClick={() => setTab(id)}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+              <fieldset
+                className="card-property-content"
+                disabled={busy === "refine"}
+              >
+                {tab === "basic" && (
+                  <>
+                    <Field label="样式名称">
+                      <input
+                        value={name}
+                        maxLength={100}
+                        onChange={(e) => {
+                          setName(e.target.value);
+                          setDirty(true);
+                        }}
+                      />
+                    </Field>
+                    <Field label="标题主题">
+                      <select
+                        value={spec.theme}
+                        onChange={(e) => set("theme", e.target.value)}
+                      >
+                        {Object.entries(themes).map(([value, label]) => (
+                          <option key={value} value={value}>
+                            {String(label)}
+                          </option>
+                        ))}
+                      </select>
+                    </Field>
+                    <Field
+                      label="固定标题（可选）"
+                      hint="留空使用每次运行的标题；动态指标通过字段绑定。"
+                    >
+                      <input
+                        value={spec.title_text || ""}
+                        maxLength={160}
+                        onChange={(e) => set("title_text", e.target.value)}
+                      />
+                    </Field>
+                    <Field label="每行指标数量">
+                      <select
+                        value={spec.columns}
+                        onChange={(e) => set("columns", Number(e.target.value))}
+                      >
+                        {[2, 3, 4].map((n) => (
+                          <option key={n} value={n}>
+                            {n} 列
+                          </option>
+                        ))}
+                      </select>
+                    </Field>
+                    <Field label="副标题字段">
+                      <select
+                        value={spec.subtitle_path || ""}
+                        onChange={(e) => set("subtitle_path", e.target.value)}
+                      >
+                        <option value="">不显示</option>
+                        {options(["string", "number"])}
+                      </select>
+                    </Field>
+                    <Field
+                      label="报告站点地址"
+                      hint="保存后，发送的卡片可跳转到报告与运行详情；请使用接收者能访问的地址。"
+                    >
+                      <input
+                        type="url"
+                        placeholder={window.location.origin}
+                        value={spec.report_base_url || ""}
+                        onChange={(e) => set("report_base_url", e.target.value)}
+                      />
+                      <button
+                        type="button"
+                        className="text-button"
+                        onClick={() =>
+                          set("report_base_url", window.location.origin)
+                        }
+                      >
+                        使用当前站点地址
+                      </button>
+                    </Field>
+                    <label className="check-row">
+                      <input
+                        type="checkbox"
+                        checked={asDefault}
+                        onChange={(e) => {
+                          setAsDefault(e.target.checked);
+                          setDirty(true);
+                        }}
+                      />
+                      作为此 Skill 的默认样式
+                    </label>
+                    <label className="check-row">
+                      <input
+                        type="checkbox"
+                        checked={spec.show_warnings}
+                        onChange={(e) => set("show_warnings", e.target.checked)}
+                      />
+                      显示数据与口径提示
+                    </label>
+                    <label className="check-row">
+                      <input
+                        type="checkbox"
+                        checked={spec.show_report}
+                        onChange={(e) => set("show_report", e.target.checked)}
+                      />
+                      附加可折叠的报告节选
+                    </label>
+                  </>
+                )}
+                {tab === "metrics" && (
+                  <>
+                    <details className="card-quick-order" open>
+                      <summary>快速调整指标顺序</summary>
+                      {(spec.metrics || []).map((metric: Obj, index: number) => (
+                        <div key={index}>
+                          <span>
+                            {index + 1}. {metric.label}
+                          </span>
                           <button
-                            aria-label={`上移指标 ${index + 1}`}
+                            aria-label={`快速上移指标 ${index + 1}`}
                             disabled={index === 0}
                             onClick={() => move("metrics", index, -1)}
                           >
                             <ArrowUp size={14} />
                           </button>
                           <button
-                            aria-label={`下移指标 ${index + 1}`}
-                            disabled={index === (spec.metrics || []).length - 1}
+                            aria-label={`快速下移指标 ${index + 1}`}
+                            disabled={index === spec.metrics.length - 1}
                             onClick={() => move("metrics", index, 1)}
                           >
                             <ArrowDown size={14} />
                           </button>
-                          <button
-                            aria-label={`删除指标 ${index + 1}`}
-                            onClick={() =>
-                              set(
-                                "metrics",
-                                spec.metrics.filter(
-                                  (_: Obj, i: number) => i !== index,
-                                ),
-                              )
-                            }
-                          >
-                            <X size={14} />
-                          </button>
                         </div>
-                      </div>
-                      <Field label={`指标 ${index + 1} 名称`}>
-                        <input
-                          value={metric.label}
-                          onChange={(e) =>
-                            update("metrics", index, "label", e.target.value)
-                          }
-                        />
-                      </Field>
-                      <Field label={`指标 ${index + 1} 数据字段`}>
-                        <select
-                          value={metric.path}
-                          onChange={(e) =>
-                            update("metrics", index, "path", e.target.value)
-                          }
-                        >
-                          {!fields.some((f) => f.path === metric.path) && (
-                            <option value={metric.path}>
-                              {metric.path} · 本次未提供
-                            </option>
-                          )}
-                          {options(["number", "string", "boolean", "null"])}
-                        </select>
-                      </Field>
-                      <div className="card-small-grid">
-                        <Field label={`指标 ${index + 1} 单位`}>
+                      ))}
+                    </details>
+                    <p className="card-control-help">
+                      指标直接绑定结果字段；缺失值显示“未提供”。口径与单位沿用
+                      Skill，可在这里调整展示。
+                    </p>
+                    {(spec.metrics || []).map((metric: Obj, index: number) => (
+                      <div className="card-item-editor" key={index}>
+                        <div className="card-item-head">
+                          <strong>指标 {index + 1}</strong>
+                          <div>
+                            <button
+                              aria-label={`上移指标 ${index + 1}`}
+                              disabled={index === 0}
+                              onClick={() => move("metrics", index, -1)}
+                            >
+                              <ArrowUp size={14} />
+                            </button>
+                            <button
+                              aria-label={`下移指标 ${index + 1}`}
+                              disabled={index === (spec.metrics || []).length - 1}
+                              onClick={() => move("metrics", index, 1)}
+                            >
+                              <ArrowDown size={14} />
+                            </button>
+                            <button
+                              aria-label={`删除指标 ${index + 1}`}
+                              onClick={() =>
+                                set(
+                                  "metrics",
+                                  spec.metrics.filter(
+                                    (_: Obj, i: number) => i !== index,
+                                  ),
+                                )
+                              }
+                            >
+                              <X size={14} />
+                            </button>
+                          </div>
+                        </div>
+                        <Field label={`指标 ${index + 1} 名称`}>
                           <input
-                            value={metric.unit || ""}
+                            value={metric.label}
                             onChange={(e) =>
-                              update("metrics", index, "unit", e.target.value)
+                              update("metrics", index, "label", e.target.value)
                             }
                           />
                         </Field>
-                        <Field label={`指标 ${index + 1} 色彩`}>
+                        <Field label={`指标 ${index + 1} 数据字段`}>
                           <select
-                            value={metric.tone}
+                            value={metric.path}
                             onChange={(e) =>
-                              update("metrics", index, "tone", e.target.value)
+                              update("metrics", index, "path", e.target.value)
                             }
                           >
-                            {Object.entries(tones).map(([key, value]) => (
-                              <option value={key} key={key}>
+                            {!fields.some((f) => f.path === metric.path) && (
+                              <option value={metric.path}>
+                                {metric.path} · 本次未提供
+                              </option>
+                            )}
+                            {options(["number", "string", "boolean", "null"])}
+                          </select>
+                        </Field>
+                        <div className="card-small-grid">
+                          <Field label={`指标 ${index + 1} 单位`}>
+                            <input
+                              value={metric.unit || ""}
+                              onChange={(e) =>
+                                update("metrics", index, "unit", e.target.value)
+                              }
+                            />
+                          </Field>
+                          <Field label={`指标 ${index + 1} 色彩`}>
+                            <select
+                              value={metric.tone}
+                              onChange={(e) =>
+                                update("metrics", index, "tone", e.target.value)
+                              }
+                            >
+                              {Object.entries(tones).map(([key, value]) => (
+                                <option value={key} key={key}>
+                                  {String(value)}
+                                </option>
+                              ))}
+                            </select>
+                          </Field>
+                        </div>
+                        <Field label={`指标 ${index + 1} 统计口径`}>
+                          <input
+                            value={metric.scope || ""}
+                            onChange={(e) =>
+                              update("metrics", index, "scope", e.target.value)
+                            }
+                          />
+                        </Field>
+                      </div>
+                    ))}
+                    <button
+                      disabled={(spec.metrics || []).length >= 12}
+                      onClick={() =>
+                        set("metrics", [
+                          ...(spec.metrics || []),
+                          {
+                            path:
+                              fields.find((f) => f.type === "number")?.path ||
+                              "data.count",
+                            label: "新指标",
+                            unit: "",
+                            scope: "",
+                            tone: "blue",
+                            precision: null,
+                          },
+                        ])
+                      }
+                    >
+                      <Plus size={15} />
+                      添加指标
+                    </button>
+                  </>
+                )}
+                {tab === "blocks" && (
+                  <>
+                    <p className="card-control-help">
+                      表格和图表使用结构化数组。漏斗需要明确同一统计口径与阶段包含关系。
+                    </p>
+                    {(spec.blocks || []).map((block: Obj, index: number) => (
+                      <div className="card-item-editor" id={"card-edit-" + block.id} key={block.id}>
+                        <div className="card-item-head">
+                          <strong>区块 {index + 1}</strong>
+                          <div>
+                            <button
+                              aria-label={`上移区块 ${index + 1}`}
+                              disabled={index === 0}
+                              onClick={() => move("blocks", index, -1)}
+                            >
+                              <ArrowUp size={14} />
+                            </button>
+                            <button
+                              aria-label={`下移区块 ${index + 1}`}
+                              disabled={index === (spec.blocks || []).length - 1}
+                              onClick={() => move("blocks", index, 1)}
+                            >
+                              <ArrowDown size={14} />
+                            </button>
+                            <button
+                              aria-label={`删除区块 ${index + 1}`}
+                              onClick={() =>
+                                set(
+                                  "blocks",
+                                  spec.blocks.filter(
+                                    (_: Obj, i: number) => i !== index,
+                                  ),
+                                )
+                              }
+                            >
+                              <X size={14} />
+                            </button>
+                          </div>
+                        </div>
+                        <Field label={`区块 ${index + 1} 类型`}>
+                          <select
+                            value={block.kind}
+                            onChange={(e) =>
+                              update("blocks", index, "kind", e.target.value)
+                            }
+                          >
+                            {Object.entries(kinds).map(([key, value]) => (
+                              <option key={key} value={key}>
                                 {String(value)}
                               </option>
                             ))}
                           </select>
                         </Field>
-                      </div>
-                      <Field label={`指标 ${index + 1} 统计口径`}>
-                        <input
-                          value={metric.scope || ""}
-                          onChange={(e) =>
-                            update("metrics", index, "scope", e.target.value)
-                          }
-                        />
-                      </Field>
-                    </div>
-                  ))}
-                  <button
-                    disabled={(spec.metrics || []).length >= 12}
-                    onClick={() =>
-                      set("metrics", [
-                        ...(spec.metrics || []),
-                        {
-                          path:
-                            fields.find((f) => f.type === "number")?.path ||
-                            "data.count",
-                          label: "新指标",
-                          unit: "",
-                          scope: "",
-                          tone: "blue",
-                          precision: null,
-                        },
-                      ])
-                    }
-                  >
-                    <Plus size={15} />
-                    添加指标
-                  </button>
-                </>
-              )}
-              {tab === "blocks" && (
-                <>
-                  <p className="card-control-help">
-                    表格和图表使用结构化数组。漏斗需要明确同一统计口径与阶段包含关系。
-                  </p>
-                  {(spec.blocks || []).map((block: Obj, index: number) => (
-                    <div className="card-item-editor" key={block.id}>
-                      <div className="card-item-head">
-                        <strong>区块 {index + 1}</strong>
-                        <div>
-                          <button
-                            aria-label={`上移区块 ${index + 1}`}
-                            disabled={index === 0}
-                            onClick={() => move("blocks", index, -1)}
-                          >
-                            <ArrowUp size={14} />
-                          </button>
-                          <button
-                            aria-label={`下移区块 ${index + 1}`}
-                            disabled={index === (spec.blocks || []).length - 1}
-                            onClick={() => move("blocks", index, 1)}
-                          >
-                            <ArrowDown size={14} />
-                          </button>
-                          <button
-                            aria-label={`删除区块 ${index + 1}`}
-                            onClick={() =>
-                              set(
-                                "blocks",
-                                spec.blocks.filter(
-                                  (_: Obj, i: number) => i !== index,
-                                ),
-                              )
+                        <Field label={`区块 ${index + 1} 标题`}>
+                          <input
+                            value={block.title}
+                            onChange={(e) =>
+                              update("blocks", index, "title", e.target.value)
+                            }
+                          />
+                        </Field>
+                        <Field label={`区块 ${index + 1} 数据字段`}>
+                          <select
+                            value={block.path}
+                            onChange={(e) =>
+                              update("blocks", index, "path", e.target.value)
                             }
                           >
-                            <X size={14} />
-                          </button>
-                        </div>
+                            {!fields.some((f) => f.path === block.path) && (
+                              <option value={block.path}>
+                                {block.path} · 本次未提供
+                              </option>
+                            )}
+                            {options()}
+                          </select>
+                        </Field>
+                        {["bar", "line", "funnel"].includes(block.kind) && (
+                          <div className="card-small-grid">
+                            <Field label={`区块 ${index + 1} 分类字段`}>
+                              <input
+                                value={block.label_key}
+                                onChange={(e) =>
+                                  update(
+                                    "blocks",
+                                    index,
+                                    "label_key",
+                                    e.target.value,
+                                  )
+                                }
+                              />
+                            </Field>
+                            <Field label={`区块 ${index + 1} 数值字段`}>
+                              <input
+                                value={block.value_key}
+                                onChange={(e) =>
+                                  update(
+                                    "blocks",
+                                    index,
+                                    "value_key",
+                                    e.target.value,
+                                  )
+                                }
+                              />
+                            </Field>
+                          </div>
+                        )}
+                        <Field label={`区块 ${index + 1} 口径说明`}>
+                          <input
+                            value={block.scope || ""}
+                            onChange={(e) =>
+                              update("blocks", index, "scope", e.target.value)
+                            }
+                          />
+                        </Field>
+                        <label className="check-row">
+                          <input
+                            type="checkbox"
+                            checked={block.collapsed}
+                            onChange={(e) =>
+                              update(
+                                "blocks",
+                                index,
+                                "collapsed",
+                                e.target.checked,
+                              )
+                            }
+                          />
+                          默认折叠此区块
+                        </label>
                       </div>
-                      <Field label={`区块 ${index + 1} 类型`}>
-                        <select
-                          value={block.kind}
-                          onChange={(e) =>
-                            update("blocks", index, "kind", e.target.value)
-                          }
-                        >
-                          {Object.entries(kinds).map(([key, value]) => (
-                            <option key={key} value={key}>
-                              {String(value)}
-                            </option>
-                          ))}
-                        </select>
-                      </Field>
-                      <Field label={`区块 ${index + 1} 标题`}>
-                        <input
-                          value={block.title}
-                          onChange={(e) =>
-                            update("blocks", index, "title", e.target.value)
-                          }
-                        />
-                      </Field>
-                      <Field label={`区块 ${index + 1} 数据字段`}>
-                        <select
-                          value={block.path}
-                          onChange={(e) =>
-                            update("blocks", index, "path", e.target.value)
-                          }
-                        >
-                          {!fields.some((f) => f.path === block.path) && (
-                            <option value={block.path}>
-                              {block.path} · 本次未提供
-                            </option>
-                          )}
-                          {options()}
-                        </select>
-                      </Field>
-                      {["bar", "line", "funnel"].includes(block.kind) && (
-                        <div className="card-small-grid">
-                          <Field label={`区块 ${index + 1} 分类字段`}>
-                            <input
-                              value={block.label_key}
-                              onChange={(e) =>
-                                update(
-                                  "blocks",
-                                  index,
-                                  "label_key",
-                                  e.target.value,
-                                )
-                              }
-                            />
-                          </Field>
-                          <Field label={`区块 ${index + 1} 数值字段`}>
-                            <input
-                              value={block.value_key}
-                              onChange={(e) =>
-                                update(
-                                  "blocks",
-                                  index,
-                                  "value_key",
-                                  e.target.value,
-                                )
-                              }
-                            />
-                          </Field>
-                        </div>
-                      )}
-                      <Field label={`区块 ${index + 1} 口径说明`}>
-                        <input
-                          value={block.scope || ""}
-                          onChange={(e) =>
-                            update("blocks", index, "scope", e.target.value)
-                          }
-                        />
-                      </Field>
-                      <label className="check-row">
-                        <input
-                          type="checkbox"
-                          checked={block.collapsed}
-                          onChange={(e) =>
-                            update(
-                              "blocks",
-                              index,
-                              "collapsed",
-                              e.target.checked,
-                            )
-                          }
-                        />
-                        默认折叠此区块
-                      </label>
-                    </div>
-                  ))}
-                  <button
-                    disabled={(spec.blocks || []).length >= 10}
-                    onClick={() =>
-                      set("blocks", [
-                        ...(spec.blocks || []),
-                        {
-                          id: "block_" + Date.now().toString(36),
-                          kind: "text",
-                          title: "新内容区块",
-                          path: "body",
-                          label_key: "name",
-                          value_key: "value",
-                          columns: [],
-                          scope: "",
-                          unit: "",
-                          collapsed: false,
-                          limit: 8,
-                        },
-                      ])
-                    }
-                  >
-                    <Plus size={15} />
-                    添加区块
-                  </button>
-                </>
-              )}
-              {tab === "json" && (
-                <>
-                  <p className="card-control-help">
-                    编辑通用样式
-                    JSON。字段必须绑定真实结果；支持的组件会转换为飞书原生卡片。
-                  </p>
-                  <textarea
-                    aria-label="卡片样式 JSON"
-                    className="card-json-editor"
-                    spellCheck={false}
-                    value={jsonText}
-                    onChange={(e) => editJSON(e.target.value)}
-                  />
-                  <details>
-                    <summary>查看预览结果数据</summary>
-                    <pre>{JSON.stringify(preview?.fields || [], null, 2)}</pre>
-                  </details>
-                </>
-              )}
-            </fieldset>
+                    ))}
+                    <button
+                      disabled={(spec.blocks || []).length >= 10}
+                      onClick={() =>
+                        set("blocks", [
+                          ...(spec.blocks || []),
+                          {
+                            id: "block_" + Date.now().toString(36),
+                            kind: "text",
+                            title: "新内容区块",
+                            path: "body",
+                            label_key: "name",
+                            value_key: "value",
+                            columns: [],
+                            scope: "",
+                            unit: "",
+                            collapsed: false,
+                            limit: 8,
+                          },
+                        ])
+                      }
+                    >
+                      <Plus size={15} />
+                      添加区块
+                    </button>
+                  </>
+                )}
+                {tab === "json" && (
+                  <>
+                    <p className="card-control-help">
+                      编辑通用样式
+                      JSON。字段必须绑定真实结果；支持的组件会转换为飞书原生卡片。
+                    </p>
+                    <textarea
+                      aria-label="卡片样式 JSON"
+                      className="card-json-editor"
+                      spellCheck={false}
+                      value={jsonText}
+                      onChange={(e) => editJSON(e.target.value)}
+                    />
+                    <details>
+                      <summary>查看预览结果数据</summary>
+                      <pre>{JSON.stringify(preview?.fields || [], null, 2)}</pre>
+                    </details>
+                  </>
+                )}
+              </fieldset>
+            </div>
           </section>
           <section className="card-preview-column" aria-label="卡片预览区域">
             <div className="card-preview-toolbar">
@@ -1364,7 +1362,7 @@ export function CardDesigner({
               </button>
             </div>
             <p className="card-preview-caption">
-              预览与发送使用同一份字段绑定和组件结构；飞书客户端的字体、间距可能略有不同。
+              飞书客户端的字体和间距可能略有不同。
             </p>
             {preview?.source?.kind === "run" && (
               <p
@@ -1382,120 +1380,174 @@ export function CardDesigner({
                 · {String(preview.source.run_id).slice(-8)}
               </p>
             )}
-            <div className="card-preview-scroll">
+            <div className="card-preview-scroll" ref={previewScroll} onScroll={syncPreviewPosition} tabIndex={0} aria-label="完整卡片，可上下滚动">
               {preview?.view ? (
-                <CardPreview view={preview.view} />
+                <div className="studio-preview-paper" style={{ zoom: zoom / 100 }}><CardPreview view={preview.view} /></div>
               ) : (
                 <div className="inline-empty">正在生成预览…</div>
               )}
             </div>
-            <div className="card-test-send">
-              <Field label="测试发送到">
-                <select
-                  value={testTarget}
-                  onChange={(e) => {
-                    setTestTarget(e.target.value);
-                    setTestFeedback(null);
-                    setConfirmTest(false);
-                  }}
-                >
-                  <option value="">选择飞书通知目标</option>
-                  {targets
-                    .filter((t) =>
-                      ["feishu_app", "feishu_webhook"].includes(t.kind),
-                    )
-                    .map((t) => (
-                      <option key={t.id} value={t.id}>
-                        {destinationLabel(t)}
-                      </option>
-                    ))}
-                </select>
-              </Field>
-              <button
-                disabled={
-                  !testTarget ||
-                  !!busy ||
-                  updating ||
-                  jsonPending ||
-                  !!jsonError ||
-                  !!error
-                }
-                onClick={() => setConfirmTest(true)}
-              >
-                <Send size={15} />
-                发送测试卡片
-              </button>
-            </div>
-            {testFeedback && (
-              <p
-                className={`card-test-feedback ${testFeedback.kind}`}
-                role="status"
-              >
-                {testFeedback.text}
-              </p>
-            )}
-            {confirmTest && (
-              <div
-                ref={confirmation}
-                className="card-test-confirm"
-                role="group"
-                aria-label="确认发送设计卡片"
-                onKeyDown={(e) => {
-                  if (e.key === "Escape" && !busy) setConfirmTest(false);
-                }}
-              >
-                <strong>将立即向所选目标发送一张测试卡片</strong>
-                <p>
-                  {destinationLabel(targets.find((t) => t.id === testTarget))}
-                </p>
-                <div className="row-actions">
-                  <button onClick={() => setConfirmTest(false)}>取消</button>
-                  <button
-                    className="primary"
-                    disabled={!!busy}
-                    onClick={async () => {
-                      if (sending.current) return;
-                      sending.current = true;
-                      setBusy("send");
-                      setError("");
+            <div className="studio-canvas-tools"><div className="studio-zoom"><button aria-label="缩小预览" disabled={zoom <= 75} onClick={() => setZoom(Math.max(75, zoom - 10))}><Minus size={13} /></button><button onClick={() => setZoom(100)} aria-label="还原预览大小">{zoom}%</button><button aria-label="放大预览" disabled={zoom >= 125} onClick={() => setZoom(Math.min(125, zoom + 10))}><Plus size={13} /></button></div>
+              {previewPosition.overflow && <button className="studio-scroll-hint" onClick={() => previewScroll.current?.scrollTo({ top: previewPosition.percent >= 99 ? 0 : previewScroll.current.scrollHeight, behavior: "auto" })}>{previewPosition.percent >= 99 ? "已到卡片底部 · 返回顶部 ↑" : "向下查看完整卡片 ↓"}<span>{previewPosition.percent}%</span></button>}
+              <button className="studio-test-toggle" onClick={() => setTestOpen(!testOpen)} aria-expanded={testOpen}><Send size={14} />测试通知</button></div>
+            <div className="studio-test-panel" hidden={!testOpen}>
+              <div className="studio-test-heading"><strong>测试通知</strong><button aria-label="关闭测试通知" onClick={() => setTestOpen(false)}><X size={15} /></button></div>
+              <div className="card-test-send">
+                <Field label="测试发送到">
+                  <select
+                    value={testTarget}
+                    onChange={(e) => {
+                      setTestTarget(e.target.value);
                       setTestFeedback(null);
-                      try {
-                        const value = await request("/cards/test", "POST", {
-                          skill_name: skillName,
-                          spec,
-                          ...sourcePayload(),
-                          target_id: testTarget,
-                        });
-                        setNoticeKind(
-                          value.status === "sent" ? "success" : "warning",
-                        );
-                        setNotice("");
-                        setTestFeedback({
-                          kind: value.status === "sent" ? "success" : "warning",
-                          text:
-                            value.status === "sent"
-                              ? "测试卡片已确认接收；回执已记录。"
-                              : value.message ||
-                                "接收状态待核实，请先核对目标群。",
-                        });
-                        setConfirmTest(false);
-                      } catch (e: any) {
-                        setError(e.message);
-                        setTestFeedback({ kind: "warning", text: e.message });
-                      } finally {
-                        sending.current = false;
-                        setBusy("");
-                      }
+                      setConfirmTest(false);
                     }}
                   >
-                    确认发送测试卡片
-                  </button>
-                </div>
+                    <option value="">选择飞书通知目标</option>
+                    {targets
+                      .filter((t) =>
+                        ["feishu_app", "feishu_webhook"].includes(t.kind),
+                      )
+                      .map((t) => (
+                        <option key={t.id} value={t.id}>
+                          {destinationLabel(t)}
+                        </option>
+                      ))}
+                  </select>
+                </Field>
+                <button
+                  disabled={
+                    !testTarget ||
+                    !!busy ||
+                    updating ||
+                    jsonPending ||
+                    !!jsonError ||
+                    !!error
+                  }
+                  onClick={() => setConfirmTest(true)}
+                >
+                  <Send size={15} />
+                  发送测试卡片
+                </button>
               </div>
-            )}
+              {testFeedback && (
+                <p
+                  className={`card-test-feedback ${testFeedback.kind}`}
+                  role="status"
+                >
+                  {testFeedback.text}
+                </p>
+              )}
+              {confirmTest && (
+                <div
+                  ref={confirmation}
+                  className="card-test-confirm"
+                  role="group"
+                  aria-label="确认发送设计卡片"
+                  onKeyDown={(e) => {
+                    if (e.key === "Escape" && !busy) setConfirmTest(false);
+                  }}
+                >
+                  <strong>将立即向所选目标发送一张测试卡片</strong>
+                  <p>
+                    {destinationLabel(targets.find((t) => t.id === testTarget))}
+                  </p>
+                  <div className="row-actions">
+                    <button onClick={() => setConfirmTest(false)}>取消</button>
+                    <button
+                      className="primary"
+                      disabled={!!busy}
+                      onClick={async () => {
+                        if (sending.current) return;
+                        sending.current = true;
+                        setBusy("send");
+                        setError("");
+                        setTestFeedback(null);
+                        try {
+                          const value = await request("/cards/test", "POST", {
+                            skill_name: skillName,
+                            spec,
+                            ...sourcePayload(),
+                            target_id: testTarget,
+                          });
+                          setNoticeKind(
+                            value.status === "sent" ? "success" : "warning",
+                          );
+                          setNotice("");
+                          setTestFeedback({
+                            kind: value.status === "sent" ? "success" : "warning",
+                            text:
+                              value.status === "sent"
+                                ? "测试卡片已确认接收；回执已记录。"
+                                : value.message ||
+                                "接收状态待核实，请先核对目标群。",
+                          });
+                          setConfirmTest(false);
+                        } catch (e: any) {
+                          setError(e.message);
+                          setTestFeedback({ kind: "warning", text: e.message });
+                        } finally {
+                          sending.current = false;
+                          setBusy("");
+                        }
+                      }}
+                    >
+                      确认发送测试卡片
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
           </section>
+          <aside className="studio-assistant" aria-label="自然语言设计助手">
+            <div className="studio-assistant-heading"><Sparkles size={17} /><h2>自然语言调整</h2></div>
+            <CardRefinement
+              key={skillName + ":" + source}
+              request={request}
+              skillName={skillName}
+              sourceKey={source}
+              sourcePayload={sourcePayload}
+              spec={spec}
+              connections={targets}
+              preferred={preview?.source}
+              onBusy={(active) => {
+                if (active) setNotice("");
+                setBusy((current) =>
+                  active ? "refine" : current === "refine" ? "" : current,
+                );
+              }}
+              onFeedback={(message) => {
+                setNoticeKind("warning");
+                setNotice("调整未完成，当前草稿保留：" + message);
+              }}
+              canUndo={refineUndo.length > 0}
+              onUndo={() => {
+                const previous = refineUndo[refineUndo.length - 1];
+                if (previous) {
+                  setRefineUndo(refineUndo.slice(0, -1));
+                  changeSpec(previous, true);
+                  setNotice("已撤回上次布局调整，尚未保存。");
+                }
+              }}
+              onApply={(value) => {
+                if (canonicalSpec(spec) === canonicalSpec(value.spec)) {
+                  setNoticeKind("warning");
+                  setNotice(
+                    "本轮没有改变当前布局，可以继续描述想改的地方。",
+                  );
+                  return;
+                }
+                setRefineUndo((previous) => [...previous.slice(-9), spec]);
+                changeSpec(value.spec, true);
+                setPreview(value);
+                setNoticeKind("success");
+                setNotice("模型调整已加入预览，点击保存后生效。");
+              }}
+            />
+
+          </aside>
         </div>
       )}
+      <footer className="studio-statusbar"><span className={dirty ? "card-unsaved" : "card-saved"}><i />{dirty ? "有未保存的调整" : "当前样式已保存"}</span><span>{busy === "refine" ? "正在调用设计引擎" : "设计预览不会重新执行业务任务"}</span><span>{spec?.metrics.length || 0} 个指标 · {spec?.blocks.length || 0} 个内容区块</span></footer>
     </div>
   );
 }

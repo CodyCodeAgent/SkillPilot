@@ -25,6 +25,22 @@ await context.addInitScript(() => {
     });
 });
 const page = await context.newPage();
+// Use the studio outline to enter an editor; source context remains a separate view.
+async function showContext() {
+  const back = page.getByRole("button", { name: "卡片内容", exact: true });
+  if (await back.isVisible()) await back.click();
+}
+async function openEditor(label) {
+  const tab = page.getByRole("tab", { name: label, exact: true });
+  if (!(await tab.isVisible())) {
+    const entry = { "基础样式": "标题与基础样式", "指标": "关键指标", "内容区块": "数据时点与口径", "JSON": "JSON 与字段绑定" }[label];
+    if (label === "内容区块") {
+      await page.locator(".studio-outline button").nth(2).click();
+    } else await page.getByRole("button", { name: entry, exact: label !== "指标" }).click();
+  }
+  await tab.click();
+}
+
 const errors = [];
 page.on("pageerror", (error) => errors.push(error.message));
 const base = "http://127.0.0.1:8775",
@@ -103,7 +119,7 @@ try {
     .first()
     .getByText("窗口内送审轮次", { exact: true })
     .waitFor();
-  await page.getByRole("tab", { name: "指标", exact: true }).click();
+  await openEditor("指标");
   await page
     .getByRole("button", { name: "快速上移指标 2", exact: true })
     .click();
@@ -120,7 +136,7 @@ try {
     .first()
     .getByText("窗口内送审轮次", { exact: true })
     .waitFor();
-  await page.getByRole("tab", { name: "自然语言", exact: true }).click();
+  await page.getByRole("button", { name: "自然语言调整", exact: true }).click();
   await page.locator("#card-design-instruction").fill("改为紫色标题，三列");
   await page.getByRole("button", { name: "生成调整", exact: true }).click();
   await page.locator(".feishu-preview.theme-purple").waitFor();
@@ -132,6 +148,8 @@ try {
   );
   await page.getByRole("button", { name: "保存样式", exact: true }).click();
   await page.getByRole("status").filter({ hasText: "已保存修订" }).waitFor();
+  assert(!(await page.locator(".card-language-result").innerText()).includes("尚未保存"));
+  assert(await page.locator(".studio-design-state").getByText("已保存", { exact: true }).isVisible());
   const saved = await (
     await context.request.get(api + "/cards/designs/" + designId)
   ).json();

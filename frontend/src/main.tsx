@@ -20,6 +20,7 @@ import {
   Settings,
   ShieldCheck,
   Square,
+  Sparkles,
   Terminal,
   X,
 } from "lucide-react";
@@ -34,6 +35,9 @@ import {
 } from "./FeishuChannel";
 import { EngineDiscovery, EngineFields, engineNames } from "./EngineSetup";
 import "./style.css";
+import { WorkspaceHeader } from "./WorkspaceHeader";
+import "./workspace.css";
+import "./studio.css";
 
 type Obj = Record<string, any>;
 let csrf = "";
@@ -158,9 +162,9 @@ function Field({ label, hint, children }: any) {
       </label>
       {React.isValidElement(children)
         ? React.cloneElement(children as React.ReactElement<any>, {
-            id,
-            "aria-describedby": hint ? id + "-hint" : undefined,
-          })
+          id,
+          "aria-describedby": hint ? id + "-hint" : undefined,
+        })
         : children}
       {hint && <small id={id + "-hint"}>{hint}</small>}
     </div>
@@ -242,7 +246,6 @@ function Modal({ title, children, onClose, wide = false, footer }: any) {
 }
 
 function App() {
-  const navigation = useRef<HTMLElement>(null);
   const [auth, setAuth] = useState<"loading" | "login" | "password" | "ready">(
     "loading",
   );
@@ -283,15 +286,6 @@ function App() {
       value,
     ]);
   }
-  useEffect(() => {
-    navigation.current
-      ?.querySelector<HTMLElement>('[aria-current="page"]')
-      ?.scrollIntoView({
-        block: "nearest",
-        inline: "nearest",
-        behavior: "auto",
-      });
-  }, [page, auth]);
   function navigate(value: string) {
     setPage(value.split("?")[0]);
     setError("");
@@ -337,7 +331,7 @@ function App() {
   useEffect(() => {
     if (auth !== "ready") return;
     load().catch((e) => setError(e.message));
-    const id = setInterval(() => load().catch(() => {}), 4000);
+    const id = setInterval(() => load().catch(() => { }), 4000);
     return () => clearInterval(id);
   }, [auth]);
   useEffect(() => {
@@ -379,7 +373,7 @@ function App() {
       );
       setSelectedRun(v.run_id);
       setConfirmRun(null);
-    } catch {}
+    } catch { }
   }
   async function toggle(task: Obj) {
     try {
@@ -392,7 +386,7 @@ function App() {
           }),
         task.enabled ? "任务已停用" : "任务已启用",
       );
-    } catch {}
+    } catch { }
   }
   const taskById = Object.fromEntries(tasks.map((t) => [t.id, t]));
   const skillByName = Object.fromEntries(skills.map((s) => [s.name, s]));
@@ -427,86 +421,13 @@ function App() {
     system: ["系统说明", "了解核心配置、运行原理和当前支持范围。"],
   };
   return (
-    <div className="app-shell">
-      <aside className="sidebar">
-        <div className="brand">
-          <span className="brand-mark">
-            <Bot size={23} />
-          </span>
-          <div>
-            SkillPilot<span>Agent 技能自动化</span>
-            <small className="mobile-platform-account">
-              工作台账号：{username || "—"}
-            </small>
-          </div>
-        </div>
-        <select
-          className="mobile-page-select"
-          aria-label="工作台页面"
-          value={page}
-          onChange={(e) => navigate(e.target.value)}
-        >
-          {Object.entries(headings).map(([id, value]) => (
-            <option key={id} value={id}>
-              {id === "settings" ? "工作区与引擎" : value[0]}
-            </option>
-          ))}
-        </select>
-        <span className="nav-caption">工作台</span>
-        <nav
-          ref={navigation}
-          className="desktop-navigation"
-          aria-label="工作台导航"
-        >
-          {[
-            ["tasks", Activity, "自动化任务"],
-            ["skills", BookOpen, "Skill 库"],
-            ["runs", FileText, "运行记录"],
-            ["targets", Bell, "通知渠道"],
-            ["cards", Code2, "卡片设计"],
-            ["settings", Settings, "工作区与引擎"],
-            ["system", BookOpen, "系统说明"],
-          ].map(([id, Icon, title]: any) => (
-            <button
-              key={id}
-              className={page === id ? "active" : ""}
-              aria-current={page === id ? "page" : undefined}
-              onClick={() => navigate(id)}
-            >
-              <Icon size={18} />
-              {title}
-              {id === "tasks" && <small>{tasks.length}</small>}
-            </button>
-          ))}
-        </nav>
-        <div className="sidebar-bottom">
-          <span
-            className={"service-dot " + (settings.runtime?.ready ? "on" : "")}
-          />
-          {settings.runtime?.ready ? "服务运行中" : "正在检查服务"}
-          <small>v{settings.version || "0.1.0"}</small>
-          <div className="platform-account">
-            <ShieldCheck size={15} />
-            <span>
-              工作台账号：<strong>{username || "—"}</strong>
-            </span>
-          </div>
-          <button
-            className="text-button"
-            onClick={() =>
-              api("/auth/logout", "POST").then(() => {
-                csrf = "";
-                setAuth("login");
-              })
-            }
-          >
-            <LogOut size={14} />
-            退出登录
-          </button>
-        </div>
-      </aside>
-      <main>
-        <header className="page-head">
+    <div className={`app-shell page-${page}`}>
+      <WorkspaceHeader page={page} username={username} settings={settings}
+        onNavigate={navigate} onLogout={() => api("/auth/logout", "POST").then(() => {
+          csrf = ""; setAuth("login");
+        }).catch((e) => setError(e.message))} />
+      <main className={`workspace-main page-${page}`}>
+        {page !== "cards" && <header className="page-head">
           <div>
             <h1>{headings[page][0]}</h1>
             <p>{headings[page][1]}</p>
@@ -540,7 +461,7 @@ function App() {
               </Button>
             )}
           </div>
-        </header>
+        </header>}
         {error && (
           <div className="banner error" role="alert">
             {error}
@@ -723,8 +644,8 @@ function App() {
                 </table>
                 {tasks.filter((t) => t.definition.name.includes(filter))
                   .length === 0 && (
-                  <p className="inline-empty">没有匹配的任务</p>
-                )}
+                    <p className="inline-empty">没有匹配的任务</p>
+                  )}
               </div>
             )}
             <div className="flow-note">
@@ -970,7 +891,7 @@ function App() {
                       ? "测试卡片已确认接收"
                       : v.message || "请核实发送结果",
                   );
-                } catch {}
+                } catch { }
               }}
             />
             <div className="section-title">
@@ -1061,7 +982,7 @@ function App() {
               );
               setTaskEditor(null);
               navigate("tasks");
-            } catch {}
+            } catch { }
           }}
         />
       )}
@@ -1078,7 +999,7 @@ function App() {
                 "Skill 新版本已发布",
               );
               setSkillEditor(null);
-            } catch {}
+            } catch { }
           }}
         />
       )}
@@ -1094,7 +1015,7 @@ function App() {
                 () =>
                   api(
                     "/connections" +
-                      (connectionEditor.id ? "/" + connectionEditor.id : ""),
+                    (connectionEditor.id ? "/" + connectionEditor.id : ""),
                     connectionEditor.id ? "PUT" : "POST",
                     {
                       ...v,
@@ -1106,7 +1027,7 @@ function App() {
                 "连接已保存",
               );
               setConnectionEditor(null);
-            } catch {}
+            } catch { }
           }}
         />
       )}
@@ -1124,7 +1045,7 @@ function App() {
                 () => api("/runs/" + selectedRun + "/cancel", "POST", {}),
                 "已请求取消",
               );
-            } catch {}
+            } catch { }
           }}
         />
       )}
@@ -1171,7 +1092,7 @@ function App() {
                 "已重新排队投递",
               );
               setRetry(null);
-            } catch {}
+            } catch { }
           }}
         />
       )}
@@ -1195,7 +1116,7 @@ function LoginView({ change, onDone, onLogin }: any) {
   return (
     <div className="login">
       <div className="login-brand">
-        <Bot size={27} />
+        <span className="workspace-brand-mark"><Sparkles size={19} /></span>
         <strong>SkillPilot</strong>
       </div>
       <form
@@ -1300,7 +1221,7 @@ function TaskEditor({
   );
   const [template, setTemplate] = useState(
     v.actions.find((a: Obj) => a.target_id)?.template ||
-      "{{title}}\n\n{{body}}",
+    "{{title}}\n\n{{body}}",
   );
   const [cardMode, setCardMode] = useState(
     v.actions.find((a: Obj) => a.target_id)?.card_mode || "auto",
@@ -1336,25 +1257,25 @@ function TaskEditor({
       { id: "report", kind: "artifact", when: "always" },
       ...(c
         ? [
-            {
-              id:
-                value.definition.actions.find((a: Obj) => a.target_id)?.id ||
-                "notify",
-              kind: c.kind,
-              target_id: c.id,
-              target_revision: c.revision,
-              card_mode: cardMode,
-              card_design_ref:
-                cardMode === "design"
-                  ? {
-                      id: cardId,
-                      revision: cardRevision,
-                    }
-                  : null,
-              when,
-              template,
-            },
-          ]
+          {
+            id:
+              value.definition.actions.find((a: Obj) => a.target_id)?.id ||
+              "notify",
+            kind: c.kind,
+            target_id: c.id,
+            target_revision: c.revision,
+            card_mode: cardMode,
+            card_design_ref:
+              cardMode === "design"
+                ? {
+                  id: cardId,
+                  revision: cardRevision,
+                }
+                : null,
+            when,
+            template,
+          },
+        ]
         : []),
     ];
     onSave({ ...v, actions });
@@ -1454,8 +1375,8 @@ function TaskEditor({
                     Cody SDK 工具范围：
                     {(skill.manifest.allowed_tools || []).length
                       ? skill.manifest.allowed_tools
-                          .map((name: string) => toolNames[name] || name)
-                          .join("、")
+                        .map((name: string) => toolNames[name] || name)
+                        .join("、")
                       : "使用运行环境授权的工具"}
                   </small>
                 )}
@@ -1880,18 +1801,18 @@ function TaskEditor({
                 !["feishu_app", "feishu_webhook"].includes(
                   connections.find((c: Obj) => c.id === target)?.kind,
                 )) && (
-                <Field
-                  label="消息模板"
-                  hint="支持 {{title}}、{{body}}、{{run_id}}；取数与业务策略仍在 Skill 中定义。"
-                >
-                  <textarea
-                    className="code"
-                    rows={4}
-                    value={template}
-                    onChange={(e) => setTemplate(e.target.value)}
-                  />
-                </Field>
-              )}
+                  <Field
+                    label="消息模板"
+                    hint="支持 {{title}}、{{body}}、{{run_id}}；取数与业务策略仍在 Skill 中定义。"
+                  >
+                    <textarea
+                      className="code"
+                      rows={4}
+                      value={template}
+                      onChange={(e) => setTemplate(e.target.value)}
+                    />
+                  </Field>
+                )}
             </>
           )}
           <label className="check-row">
@@ -1916,7 +1837,7 @@ function SkillEditor({ value, saving, onSave, onClose }: any) {
   const [description, setDescription] = useState(m.description || "");
   const [instructions, setInstructions] = useState(
     value.instructions ||
-      "## 适用场景\n说明这个 Skill 要解决什么问题。\n\n## 执行方法\n说明 Agent 应使用哪些 CLI、脚本或 MCP 工具获取资料，以及如何判断和处理。\n\n## 输出要求\n用中文给出结果、依据与需要关注的事项。取数失败时明确说明，不能编造。",
+    "## 适用场景\n说明这个 Skill 要解决什么问题。\n\n## 执行方法\n说明 Agent 应使用哪些 CLI、脚本或 MCP 工具获取资料，以及如何判断和处理。\n\n## 输出要求\n用中文给出结果、依据与需要关注的事项。取数失败时明确说明，不能编造。",
   );
   const [files, setFiles] = useState<Obj[]>(
     Object.entries(value.files || {}).map(([name, content]) => ({
@@ -2104,7 +2025,7 @@ function ConnectionList({ values, onEdit, empty, onTest, onCheck }: any) {
                 : kinds[c.kind]}
               {c.kind === "engine"
                 ? " · " +
-                  (c.config.binary || c.config.codex_binary || "默认路径")
+                (c.config.binary || c.config.codex_binary || "默认路径")
                 : ""}
               {c.config.model ? " · " + c.config.model : ""}
               {c.config.chat_id ? " · " + c.config.chat_id : ""}
@@ -2364,16 +2285,16 @@ function ConnectionEditor({ value, settings, saving, onClose, onSave }: any) {
                         "allowed_tools",
                         e.target.checked
                           ? [
-                              ...(c.allowed_tools ||
-                                settings.default_tools ||
-                                []),
-                              key,
-                            ]
-                          : (
-                              c.allowed_tools ||
+                            ...(c.allowed_tools ||
                               settings.default_tools ||
-                              []
-                            ).filter((t: string) => t !== key),
+                              []),
+                            key,
+                          ]
+                          : (
+                            c.allowed_tools ||
+                            settings.default_tools ||
+                            []
+                          ).filter((t: string) => t !== key),
                       )
                     }
                   />
@@ -2441,7 +2362,7 @@ function RunNotificationSummary({ run }: { run: Obj }) {
                       typeof d.receipt === "string"
                         ? JSON.parse(d.receipt)
                         : d.receipt || {};
-                  } catch {}
+                  } catch { }
                   return (
                     <div key={d.id}>
                       <div className="notification-receipt-state">
@@ -2492,8 +2413,8 @@ function RunDetail({ id, onClose, onCancel, onEditTask }: any) {
     notificationCards.find((value: Obj) => value?.view) ||
     (!notificationCards.length
       ? (Object.values(r?.context?.card_previews || {}).find(
-          (value: any) => value.view,
-        ) as Obj)
+        (value: any) => value.view,
+      ) as Obj)
       : null);
   const latest = [...events]
     .reverse()
@@ -2591,13 +2512,13 @@ function RunDetail({ id, onClose, onCancel, onEditTask }: any) {
                 ? ((r.finished_at - r.started_at) / 1000).toFixed(1) + " 秒"
                 : r.started_at
                   ? "已运行 " +
-                    Math.max(
-                      0,
-                      Math.floor((Date.now() - r.started_at) / 1000),
-                    ) +
-                    " 秒 / 上限 " +
-                    r.definition.timeout_seconds +
-                    " 秒"
+                  Math.max(
+                    0,
+                    Math.floor((Date.now() - r.started_at) / 1000),
+                  ) +
+                  " 秒 / 上限 " +
+                  r.definition.timeout_seconds +
+                  " 秒"
                   : "等待执行"}
             </span>
           </div>

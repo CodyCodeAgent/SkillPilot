@@ -63,6 +63,7 @@ export function CardRefinement({
     preferred?.model_ref?.id,
   ]);
   const [instruction, setInstruction] = useState("");
+  const [submittedInstruction, setSubmittedInstruction] = useState("");
   const [job, setJob] = useState<Obj | null>(null);
   const [recent, setRecent] = useState<Obj[]>([]);
   const [error, setError] = useState("");
@@ -109,7 +110,7 @@ export function CardRefinement({
           setJob(pending);
         }
       })
-      .catch(() => {});
+      .catch(() => { });
   }, [skillName, sourceKey]);
 
   useEffect(() => {
@@ -154,6 +155,8 @@ export function CardRefinement({
   async function generate() {
     if (submitGuard.current || !instruction.trim()) return;
     submitGuard.current = true;
+    setSubmittedInstruction(instruction.trim());
+    setJob(null);
     setSubmitting(true);
     setError("");
     try {
@@ -168,11 +171,11 @@ export function CardRefinement({
         previous_job_id: previous,
         ...(selected
           ? {
-              [selected.kind === "model" ? "model_ref" : "engine_ref"]: {
-                id: selected.id,
-                revision: selected.revision,
-              },
-            }
+            [selected.kind === "model" ? "model_ref" : "engine_ref"]: {
+              id: selected.id,
+              revision: selected.revision,
+            },
+          }
           : {}),
       };
       const signature = JSON.stringify(body);
@@ -228,9 +231,6 @@ export function CardRefinement({
   }
   return (
     <div className="card-language-editor">
-      <p className="card-control-help">
-        描述对当前卡片的改动。生成后先预览，满意再保存。
-      </p>
       <label className="card-control" htmlFor="card-design-provider">
         <span>设计引擎</span>
         <select
@@ -249,140 +249,154 @@ export function CardRefinement({
               {c.kind === "model"
                 ? "API 模型"
                 : (
-                    {
-                      codex: "Codex",
-                      gemini: "Gemini",
-                      trae: "Trae",
-                      custom: "自定义 Agent",
-                    } as Obj
-                  )[c.config.backend || "codex"]}{" "}
+                  {
+                    codex: "Codex",
+                    gemini: "Gemini",
+                    trae: "Trae",
+                    custom: "自定义 Agent",
+                  } as Obj
+                )[c.config.backend || "codex"]}{" "}
               · {c.name}
             </option>
           ))}
         </select>
       </label>
-      <label className="card-control" htmlFor="card-design-instruction">
-        <span>想怎么调整？</span>
-        <textarea
-          id="card-design-instruction"
-          aria-label="自然语言调整要求"
-          rows={5}
-          maxLength={3000}
-          disabled={isBusy}
-          value={instruction}
-          onChange={(e) => setInstruction(e.target.value)}
-          placeholder="例如：把超时和技术失败放在第一排，标题用蓝色，指标保持两列，明细默认折叠。"
-        />
-      </label>
-      <p className="card-language-cost">
-        复用所选引擎的登录和模型额度。数值仍绑定已有结果，调整后需保存才生效。
-      </p>
-      <div className="card-language-actions">
-        <button
-          className="primary"
-          disabled={isBusy || !instruction.trim()}
-          onClick={generate}
-        >
-          {isBusy ? (
-            <Loader2 className="spin" size={16} />
-          ) : (
-            <WandSparkles size={16} />
-          )}{" "}
-          {isBusy ? "正在生成" : "生成调整"}
-        </button>
-        <button
-          disabled={isBusy || !canUndo}
-          onClick={() => {
-            setPrevious(null);
-            launchedHere.current = false;
-            onUndo();
-          }}
-        >
-          <RotateCcw size={15} />
-          撤回上次调整
-        </button>
+
+      <div className="card-language-thread">
+        {!job && !isBusy && !error && !submittedInstruction && <div className="studio-assistant-welcome">
+          <p>选择引擎，描述想改的布局、颜色或内容展示。数值继续绑定实际结果。</p>
+          <div className="studio-prompts">{["把异常指标放在第一排", "标题用蓝色，指标保持两列", "明细默认折叠，突出关键结论"].map((prompt) => <button key={prompt} onClick={() => { setInstruction(prompt); document.getElementById("card-design-instruction")?.focus(); }}>{prompt}</button>)}</div>
+        </div>}
+        {(submittedInstruction || job?.instruction) && <p className="studio-user-request">{submittedInstruction || job?.instruction}</p>}
+        {isBusy && (
+          <div className="card-language-progress" role="status">
+            <Loader2 size={15} className="spin" />
+            <span>{job?.progress || "正在提交设计请求"}</span>
+            <button disabled={!job || cancelling} onClick={cancel}>
+              <Square size={12} />
+              {cancelling ? "正在取消" : "取消生成"}
+            </button>
+          </div>
+        )}
+        {error && (
+          <p className="banner error" role="alert">
+            {error}
+          </p>
+        )}
+        {job?.status === "cancelled" && (
+          <p className="card-control-help" role="status">
+            已取消生成，当前草稿保留。
+          </p>
+        )}
+        {job?.status === "completed" && (
+          <div className="card-language-result" role="status">
+            <strong>
+              <Check size={16} />
+              {job.result.changed === false
+                ? "本轮未改变布局"
+                : launchedHere.current ? "调整已加入预览" : "调整已生成 · 可载入预览"}
+            </strong>
+            <p>{job.result.summary}</p>
+            {job.result.model_summary && (
+              <details className="card-model-summary">
+                <summary>模型说明</summary>
+                <p>{job.result.model_summary}</p>
+              </details>
+            )}
+            {!launchedHere.current && (
+              <button
+                onClick={() => {
+                  onApply(job.result);
+                  setError("");
+                  setPrevious(job.id);
+                  launchedHere.current = true;
+                }}
+              >
+                载入预览
+                <ArrowUpRight size={14} />
+              </button>
+            )}
+          </div>
+        )}
+        {!!recent.filter((item) => item.status === "completed").length && (
+          <details className="card-language-history">
+            <summary>最近的调整</summary>
+            {recent
+              .filter((item) => item.status === "completed")
+              .slice(0, 3)
+              .map((item) => (
+                <div key={item.id}>
+                  <p>{item.instruction}</p>
+                  <small>
+                    {item.provider.name} ·{" "}
+                    {new Date(item.created_at).toLocaleTimeString("zh-CN", {
+                      hourCycle: "h23",
+                    })}
+                  </small>
+                  <button
+                    disabled={isBusy}
+                    onClick={() => {
+                      setJob(item);
+                      setSubmittedInstruction(item.instruction || "");
+                      onApply(item.result);
+                      setError("");
+                      setPrevious(item.id);
+                      launchedHere.current = true;
+                    }}
+                  >
+                    载入预览
+                  </button>
+                </div>
+              ))}
+          </details>
+        )}
+
       </div>
-      {isBusy && (
-        <div className="card-language-progress" role="status">
-          <Loader2 size={15} className="spin" />
-          <span>{job?.progress || "正在提交设计请求"}</span>
-          <button disabled={!job || cancelling} onClick={cancel}>
-            <Square size={12} />
-            {cancelling ? "正在取消" : "取消生成"}
+      <div className="studio-composer">
+        <label className="card-control" htmlFor="card-design-instruction">
+          <span>调整要求</span>
+          <textarea
+            id="card-design-instruction"
+            aria-label="自然语言调整要求"
+            rows={4}
+            maxLength={3000}
+            disabled={isBusy}
+            value={instruction}
+            onChange={(e) => setInstruction(e.target.value)}
+            onKeyDown={(e) => { if ((e.ctrlKey || e.metaKey) && e.key === "Enter" && !isBusy && instruction.trim()) { e.preventDefault(); generate(); } }}
+            placeholder="描述你想怎么改…"
+          />
+        </label>
+        <p className="card-language-cost">
+          Ctrl / ⌘ + Enter 生成 · 使用所选模型额度
+        </p>
+        <div className="card-language-actions">
+          <button
+            className="primary"
+            disabled={isBusy || !instruction.trim()}
+            onClick={generate}
+          >
+            {isBusy ? (
+              <Loader2 className="spin" size={16} />
+            ) : (
+              <WandSparkles size={16} />
+            )}{" "}
+            {isBusy ? "正在生成" : "生成调整"}
+          </button>
+          <button
+            disabled={isBusy || !canUndo}
+            onClick={() => {
+              setPrevious(null);
+              launchedHere.current = false;
+              onUndo();
+            }}
+          >
+            <RotateCcw size={15} />
+            撤回上次调整
           </button>
         </div>
-      )}
-      {error && (
-        <p className="banner error" role="alert">
-          {error}
-        </p>
-      )}
-      {job?.status === "cancelled" && (
-        <p className="card-control-help" role="status">
-          已取消生成，当前草稿保留。
-        </p>
-      )}
-      {job?.status === "completed" && (
-        <div className="card-language-result" role="status">
-          <strong>
-            <Check size={16} />
-            {job.result.changed === false
-              ? "本轮未改变布局"
-              : "调整已生成 · 尚未保存"}
-          </strong>
-          <p>{job.result.summary}</p>
-          {job.result.model_summary && (
-            <details className="card-model-summary">
-              <summary>模型说明</summary>
-              <p>{job.result.model_summary}</p>
-            </details>
-          )}
-          {!launchedHere.current && (
-            <button
-              onClick={() => {
-                onApply(job.result);
-                setError("");
-                setPrevious(job.id);
-                launchedHere.current = true;
-              }}
-            >
-              载入预览
-              <ArrowUpRight size={14} />
-            </button>
-          )}
-        </div>
-      )}
-      {!!recent.filter((item) => item.status === "completed").length && (
-        <details className="card-language-history">
-          <summary>最近的调整</summary>
-          {recent
-            .filter((item) => item.status === "completed")
-            .slice(0, 3)
-            .map((item) => (
-              <div key={item.id}>
-                <p>{item.instruction}</p>
-                <small>
-                  {item.provider.name} ·{" "}
-                  {new Date(item.created_at).toLocaleTimeString("zh-CN", {
-                    hourCycle: "h23",
-                  })}
-                </small>
-                <button
-                  disabled={isBusy}
-                  onClick={() => {
-                    setJob(item);
-                    onApply(item.result);
-                    setError("");
-                    setPrevious(item.id);
-                    launchedHere.current = true;
-                  }}
-                >
-                  载入预览
-                </button>
-              </div>
-            ))}
-        </details>
-      )}
+
+      </div>
     </div>
   );
 }

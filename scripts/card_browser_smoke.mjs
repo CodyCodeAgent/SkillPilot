@@ -28,6 +28,22 @@ await context.addInitScript(() => {
     });
 });
 const page = await context.newPage();
+// Use the studio outline to enter an editor; source context remains a separate view.
+async function showContext() {
+  const back = page.getByRole("button", { name: "卡片内容", exact: true });
+  if (await back.isVisible()) await back.click();
+}
+async function openEditor(label) {
+  const tab = page.getByRole("tab", { name: label, exact: true });
+  if (!(await tab.isVisible())) {
+    const entry = { "基础样式": "标题与基础样式", "指标": "关键指标", "内容区块": "数据时点与口径", "JSON": "JSON 与字段绑定" }[label];
+    if (label === "内容区块") {
+      await page.locator(".studio-outline button").nth(2).click();
+    } else await page.getByRole("button", { name: entry, exact: label !== "指标" }).click();
+  }
+  await tab.click();
+}
+
 const errors = [];
 page.on("pageerror", (error) => errors.push(error.message));
 try {
@@ -72,9 +88,10 @@ try {
     .getByText("19", { exact: false })
     .waitFor();
   await page.screenshot({ path: path.join(evidence, "designer-monitor.png") });
+  await openEditor("基础样式");
   await page.getByLabel("标题主题", { exact: true }).selectOption("purple");
   await page.locator(".feishu-preview.theme-purple").waitFor();
-  await page.getByRole("tab", { name: "指标", exact: true }).click();
+  await openEditor("指标");
   await page.getByLabel("指标 1 名称", { exact: true }).fill("窗口送审 · 轮次");
   await page
     .locator(".card-kpi")
@@ -109,7 +126,7 @@ try {
   assert.equal(saved.spec.theme, "purple");
   assert.equal(saved.spec.metrics[0].path, "data.totals.submitted_rounds");
   assert.equal(saved.is_default, 1);
-  await page.getByRole("tab", { name: "JSON", exact: true }).click();
+  await openEditor("JSON");
   const editor = page.locator("textarea.card-json-editor");
   const good = await editor.inputValue();
   await editor.fill("{");
@@ -183,6 +200,7 @@ try {
     ).id,
     defaultId,
   );
+  await showContext();
   await page
     .getByLabel("选择 Skill", { exact: true })
     .selectOption("health-digest");
@@ -192,7 +210,7 @@ try {
   await page.locator(".card-line").waitFor();
   await page.locator(".card-table-scroll tbody tr").nth(1).waitFor();
   await page.screenshot({ path: path.join(evidence, "designer-charts.png") });
-  await page.getByRole("tab", { name: "内容区块", exact: true }).click();
+  await openEditor("内容区块");
   await page.getByLabel("区块 1 类型", { exact: true }).selectOption("bar");
   await page.locator(".card-bars").waitFor();
   await page.getByRole("button", { name: "保存样式", exact: true }).click();
@@ -234,7 +252,7 @@ try {
     native.body.elements.find((e) => e.tag === "chart").chart_spec.type,
     "bar",
   );
-  await page.getByRole("tab", { name: "JSON", exact: true }).click();
+  await openEditor("JSON");
   const chartJSON = await page
     .locator("textarea.card-json-editor")
     .inputValue();
@@ -251,6 +269,7 @@ try {
   await page.screenshot({ path: path.join(evidence, "invalid-funnel.png") });
   await page.locator("textarea.card-json-editor").fill(chartJSON);
   await page.locator(".card-bars").waitFor();
+  await page.getByRole("button", { name: "测试通知", exact: true }).click();
   await page
     .getByLabel("测试发送到", { exact: true })
     .selectOption({ label: "飞书 · 日报助手 → 通知联调测试群" });
