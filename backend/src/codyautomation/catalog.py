@@ -27,6 +27,7 @@ IGNORED_FILE_NAMES = {".DS_Store"}
 MAX_PACKAGE_FILES = 50
 MAX_PACKAGE_BYTES = 512 * 1024
 MAX_INSPECT_READ_BYTES = 768 * 1024
+MAX_CUSTOM_ROOTS = 20
 
 
 def checked_path(name: str) -> PurePosixPath:
@@ -50,6 +51,14 @@ def normalize_skill_slug(raw: str) -> str:
     if len(slug) < 2:
         slug = (slug + "-skill")[:64].rstrip("-")
     return slug
+
+
+def find_skill_md(folder: Path) -> Path | None:
+    for name in ("SKILL.md", "skill.md"):
+        candidate = folder / name
+        if candidate.is_file() and not candidate.is_symlink():
+            return candidate
+    return None
 
 
 def split_frontmatter(text: str) -> tuple[dict, str]:
@@ -94,14 +103,20 @@ def first_summary_line(body: str) -> str:
     return ""
 
 
-def default_local_skill_roots(workspaces: list[str] | str | None = None) -> list[Path]:
-    """Return existing conventional skill root directories on the backend host."""
+def default_local_skill_roots(
+    workspaces: list[str] | str | None = None, extra_roots: list[str] | None = None
+) -> list[Path]:
+    """Return existing conventional and user-saved skill root directories on the backend host."""
     candidates = [
         Path("~/.agents/skills").expanduser(),
         Path("~/.codex/skills").expanduser(),
         Path("~/.claude/skills").expanduser(),
         Path("~/.gemini/antigravity/skills").expanduser(),
+        Path("~/.aipaas/skills").expanduser(),
     ]
+    for item in extra_roots or []:
+        if item:
+            candidates.append(Path(item).expanduser())
     ws_list = [workspaces] if isinstance(workspaces, str) else list(workspaces or [])
     for item in ws_list:
         if item:
@@ -135,9 +150,68 @@ def validate_local_dir(raw_path: str) -> Path:
     return resolved
 
 
+def normalize_excludes(exclude_paths: list[str] | None) -> list[str]:
+    result = []
+    seen: set[str] = set()
+    for item in exclude_paths or []:
+        if not isinstance(item, str):
+            continue
+        clean = item.strip().lstrip("./")
+        if clean and clean not in seen:
+            seen.add(clean)
+            result.append(clean)
+    return sorted(result)
+
+
+def is_excluded(rel: str, excludes: list[str]) -> bool:
+    for ex in excludes:
+        if ex.endswith("/"):
+            if rel.startswith(ex):
+                return True
+        elif rel == ex or rel.startswith(ex + "/"):
+            return True
+    return False
+
+
 class Catalog:
     def __init__(self, store: Store, root: Path):
         self.store, self.root = store, root
+
+    async def get_custom_roots(self) -> list[str]:
+        row = await self.store.read(
+            lambda db: db.execute("SELECT value FROM settings WHERE key='local_skill_roots'").fetchone()
+        )
+        if not row:
+            return []
+        try:
+            values = json.loads(row["value"])
+            return [v for v in values if isinstance(v, str)] if isinstance(values, list) else []
+        except ValueError:
+            return []
+
+    async def set_custom_roots(self, roots: list[str]) -> list[str]:
+        if len(roots) > MAX_CUSTOM_ROOTS:
+            raise Problem("INVALID_SKILL_PATH", f"常用扫描目录最多保存 {MAX_CUSTOM_ROOTS} 个")
+        resolved_list: list[str] = []
+        seen: set[str] = set()
+        for raw in roots:
+            if not isinstance(raw, str) or not raw.strip():
+                continue
+            resolved = str(validate_local_dir(raw))
+            if resolved not in seen:
+                seen.add(resolved)
+                resolved_list.append(resolved)
+
+        def save(db):
+            db.execute(
+                "INSERT INTO settings(key,value) VALUES('local_skill_roots',?) "
+                "ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                (dump(resolved_list),),
+            )
+            audit(db, "skill.local_roots_updated", "local_skill_roots", {"count": len(resolved_list)})
+
+        await self.store.write(save)
+        return resolved_list
 
     async def publish(self, value: SkillPublish) -> dict:
         manifest = value.manifest.model_dump()
@@ -223,21 +297,28 @@ class Catalog:
     async def list(self):
         rows = await self.store.read(
             lambda db: db.execute(
-                "SELECT v.*, src.source_path, src.synced_at "
+                "SELECT v.*, src.source_path, src.exclude_json, src.synced_at "
                 "FROM skills s JOIN skill_versions v ON v.skill_name=s.name AND v.version_id=s.latest_version "
                 "LEFT JOIN skill_sources src ON src.skill_name=s.name ORDER BY s.name"
             ).fetchall()
         )
-        return [
-            {
-                "name": r["skill_name"],
-                "version": r["version_id"],
-                "manifest": json.loads(r["manifest"]),
-                "source_path": r["source_path"],
-                "synced_at": r["synced_at"],
-            }
-            for r in rows
-        ]
+        items = []
+        for r in rows:
+            try:
+                excludes = json.loads(r["exclude_json"] or "[]")
+            except ValueError:
+                excludes = []
+            items.append(
+                {
+                    "name": r["skill_name"],
+                    "version": r["version_id"],
+                    "manifest": json.loads(r["manifest"]),
+                    "source_path": r["source_path"],
+                    "exclude_paths": excludes,
+                    "synced_at": r["synced_at"],
+                }
+            )
+        return items
 
     async def get(self, name: str, version: str = "latest", include_files=False):
         def fetch(db):
@@ -248,7 +329,7 @@ class Catalog:
                     raise Problem("NOT_FOUND", "Skill 不存在", 404)
                 resolved = latest[0]
             row = db.execute(
-                "SELECT v.*, src.source_path, src.synced_at FROM skill_versions v "
+                "SELECT v.*, src.source_path, src.exclude_json, src.synced_at FROM skill_versions v "
                 "LEFT JOIN skill_sources src ON src.skill_name=v.skill_name "
                 "WHERE v.skill_name=? AND v.version_id=?",
                 (name, resolved),
@@ -259,6 +340,10 @@ class Catalog:
 
         value = await self.store.read(fetch)
         value["manifest"] = json.loads(value["manifest"])
+        try:
+            value["exclude_paths"] = json.loads(value.pop("exclude_json") or "[]")
+        except ValueError:
+            value["exclude_paths"] = []
         if include_files:
             value["files"] = await asyncio.to_thread(self.files, value)
         return value
@@ -285,43 +370,69 @@ class Catalog:
         await asyncio.to_thread(self.files, value)
         return SkillManifest.model_validate(value["manifest"])
 
-    async def discover_local(self, custom_path: str | None = None, workspace: list[str] | str | None = None) -> dict:
+    async def discover_local(
+        self,
+        custom_path: str | None = None,
+        workspace: list[str] | str | None = None,
+        include_hidden: bool = False,
+        max_depth: int = 3,
+    ) -> dict:
+        extra_roots = [] if custom_path else await self.get_custom_roots()
+
         def scan():
             if custom_path:
-                root = validate_local_dir(custom_path)
-                roots = [root]
-                if (root / "SKILL.md").is_file():
-                    candidates = [root]
-                else:
-                    candidates = [
-                        entry.resolve()
-                        for entry in sorted(root.iterdir(), key=lambda p: p.name.lower())
-                        if entry.is_dir() and (entry.resolve() / "SKILL.md").is_file()
-                    ]
+                roots = [validate_local_dir(custom_path)]
             else:
-                roots = default_local_skill_roots(workspace)
-                candidates = []
-                for root in roots:
-                    if (root / "SKILL.md").is_file():
-                        candidates.append(root.resolve())
-                        continue
-                    for entry in sorted(root.iterdir(), key=lambda p: p.name.lower()):
-                        if entry.name.startswith("."):
-                            continue
+                roots = default_local_skill_roots(workspace, extra_roots)
+
+            candidates: list[tuple[Path, Path, str]] = []
+            visited_dirs: set[str] = set()
+            seen_skills: set[str] = set()
+
+            def walk_root(root_dir: Path, current: Path, depth: int):
+                try:
+                    resolved = current.resolve()
+                except OSError:
+                    return
+                key = str(resolved)
+                if key in visited_dirs or not resolved.is_dir():
+                    return
+                visited_dirs.add(key)
+
+                if find_skill_md(resolved):
+                    if key not in seen_skills:
+                        seen_skills.add(key)
                         try:
-                            resolved = entry.resolve()
-                        except OSError:
-                            continue
-                        if resolved.is_dir() and (resolved / "SKILL.md").is_file():
-                            candidates.append(resolved)
+                            rel = current.relative_to(root_dir).as_posix()
+                        except ValueError:
+                            rel = resolved.name
+                        candidates.append((resolved, root_dir, rel or "."))
+                    return
+                if depth >= max_depth:
+                    return
+                try:
+                    entries = sorted(resolved.iterdir(), key=lambda p: p.name.lower())
+                except OSError:
+                    return
+                for entry in entries:
+                    if entry.name in IGNORED_DIR_NAMES:
+                        continue
+                    if not include_hidden and entry.name.startswith("."):
+                        continue
+                    try:
+                        if entry.is_dir():
+                            walk_root(root_dir, entry, depth + 1)
+                    except OSError:
+                        continue
+
+            for r in roots:
+                walk_root(r, r, 0)
+
             items = []
-            seen: set[str] = set()
-            for folder in candidates:
-                key = str(folder)
-                if key in seen:
+            for folder, root_dir, rel_dir in candidates:
+                skill_md = find_skill_md(folder)
+                if not skill_md:
                     continue
-                seen.add(key)
-                skill_md = folder / "SKILL.md"
                 try:
                     raw_text = skill_md.read_text(encoding="utf-8", errors="replace")
                 except OSError:
@@ -342,7 +453,9 @@ class Catalog:
                 items.append(
                     {
                         "folder_name": folder.name,
-                        "source_path": key,
+                        "root_dir": str(root_dir),
+                        "relative_dir": rel_dir,
+                        "source_path": str(folder),
                         "raw_name": raw_name,
                         "suggested_name": slug,
                         "display_name": display_name or slug,
@@ -354,7 +467,7 @@ class Catalog:
         roots, items = await asyncio.to_thread(scan)
         existing_rows = await self.store.read(
             lambda db: db.execute(
-                "SELECT s.name, s.latest_version, src.source_path FROM skills s "
+                "SELECT s.name, s.latest_version, src.source_path, src.exclude_json FROM skills s "
                 "LEFT JOIN skill_sources src ON src.skill_name=s.name"
             ).fetchall()
         )
@@ -366,13 +479,21 @@ class Catalog:
             item["installed_name"] = matched["name"] if matched else None
             item["existing_version"] = matched["latest_version"] if matched else None
             item["bound_source_path"] = matched["source_path"] if matched else None
-        return {"roots": roots, "items": items}
+            try:
+                item["exclude_paths"] = json.loads((matched or {}).get("exclude_json") or "[]")
+            except ValueError:
+                item["exclude_paths"] = []
+        return {"roots": roots, "custom_roots": extra_roots, "items": items}
 
-    async def inspect_local(self, source_path: str) -> dict:
+    async def inspect_local(
+        self, source_path: str, exclude_paths: list[str] | None = None
+    ) -> dict:
+        excludes = normalize_excludes(exclude_paths)
+
         def read_folder():
             root = validate_local_dir(source_path)
-            skill_md = root / "SKILL.md"
-            if skill_md.is_symlink() or not skill_md.is_file():
+            skill_md = find_skill_md(root)
+            if not skill_md:
                 raise Problem("INVALID_SKILL", "目录中缺少有效的 SKILL.md 文件")
             try:
                 raw_skill_md = skill_md.read_text(encoding="utf-8")
@@ -411,9 +532,12 @@ class Catalog:
 
             instructions = build_instructions(body, meta, slug, description)
             files: dict[str, str] = {}
+            all_files: list[dict] = []
+            top_dir_stats: dict[str, dict] = {}
             skipped_files: list[dict[str, str]] = []
             warnings: list[str] = []
             total_bytes = len(instructions.encode("utf-8"))
+            included_count = 0
             over_limit = False
 
             if len(instructions) > 65536:
@@ -437,7 +561,7 @@ class Catalog:
                 for fname in sorted(filenames):
                     fpath = current_path / fname
                     rel = fpath.relative_to(root).as_posix()
-                    if rel in {"SKILL.md", "skill.json"}:
+                    if rel in {"SKILL.md", "skill.md", "skill.json"}:
                         continue
                     if fname in IGNORED_FILE_NAMES or fname.endswith(".pyc"):
                         continue
@@ -454,8 +578,27 @@ class Catalog:
                     except (OSError, UnicodeDecodeError):
                         skipped_files.append({"path": rel, "reason": "非 UTF-8 二进制文件已跳过"})
                         continue
+
                     size = len(content.encode("utf-8"))
-                    if len(files) >= MAX_PACKAGE_FILES or total_bytes + size > MAX_PACKAGE_BYTES:
+                    excluded = is_excluded(rel, excludes)
+                    if len(all_files) < 300:
+                        all_files.append({"path": rel, "bytes": size, "excluded": excluded})
+                    top_key = rel.split("/")[0] + "/" if "/" in rel else ""
+                    if top_key:
+                        entry = top_dir_stats.setdefault(
+                            top_key,
+                            {"dir": top_key, "file_count": 0, "total_bytes": 0, "excluded": False},
+                        )
+                        entry["file_count"] += 1
+                        entry["total_bytes"] += size
+                        if is_excluded(top_key + "__probe__", excludes):
+                            entry["excluded"] = True
+
+                    if excluded:
+                        continue
+
+                    included_count += 1
+                    if included_count > MAX_PACKAGE_FILES or total_bytes + size > MAX_PACKAGE_BYTES:
                         over_limit = True
                     if total_bytes + size > MAX_INSPECT_READ_BYTES:
                         skipped_files.append({"path": rel, "reason": "超出预览读取总大小上限已跳过"})
@@ -468,13 +611,13 @@ class Catalog:
                     files[rel] = content
                     total_bytes += size
 
-            if len(files) > MAX_PACKAGE_FILES:
+            if included_count > MAX_PACKAGE_FILES:
                 over_limit = True
-                warnings.append(f"附加文件共 {len(files)} 个，超过 {MAX_PACKAGE_FILES} 个上限")
+                warnings.append(f"已选附加文件共 {included_count} 个，超过 {MAX_PACKAGE_FILES} 个上限，请在下方取消勾选无关目录或文件")
             if total_bytes > MAX_PACKAGE_BYTES:
                 over_limit = True
                 warnings.append(
-                    f"Skill 文本总计 {total_bytes // 1024} KiB，超过 {MAX_PACKAGE_BYTES // 1024} KiB 上限"
+                    f"已选 Skill 文本总计 {total_bytes // 1024} KiB，超过 {MAX_PACKAGE_BYTES // 1024} KiB 上限，请在下方取消勾选无关目录或文件"
                 )
             if raw_name and slug != raw_name:
                 warnings.append(f"原始名称「{raw_name}」已自动归一化为平台 ID「{slug}」")
@@ -494,10 +637,13 @@ class Catalog:
                 },
                 "instructions": instructions,
                 "files": files,
+                "all_files": all_files,
+                "top_dirs": sorted(top_dir_stats.values(), key=lambda x: x["total_bytes"], reverse=True),
+                "exclude_paths": excludes,
                 "skipped_files": skipped_files,
                 "warnings": warnings,
                 "over_limit": over_limit,
-                "file_count": len(files),
+                "file_count": included_count,
                 "total_bytes": total_bytes,
             }
 
@@ -511,12 +657,13 @@ class Catalog:
         display_name: str | None = None,
         description: str | None = None,
         allowed_tools: list[str] | None = None,
+        exclude_paths: list[str] | None = None,
     ) -> dict:
-        info = await self.inspect_local(source_path)
+        info = await self.inspect_local(source_path, exclude_paths=exclude_paths)
         if info["over_limit"]:
             raise Problem(
                 "PACKAGE_TOO_LARGE",
-                "本机 Skill 目录文本超过平台限制（最多 50 个附加文件且总计不超过 512 KiB），请精简后重试",
+                "本机 Skill 目录文本超过平台限制（最多 50 个附加文件且总计不超过 512 KiB），请勾选排除无关目录或文件后重试",
                 413,
             )
         manifest = dict(info["manifest"])
@@ -540,18 +687,23 @@ class Catalog:
         )
         published = await self.publish(payload)
         stamp = now_ms()
+        excludes_json = dump(info["exclude_paths"])
 
         def bind_source(db):
             db.execute(
-                "INSERT INTO skill_sources(skill_name, source_path, synced_at) VALUES(?,?,?) "
-                "ON CONFLICT(skill_name) DO UPDATE SET source_path=excluded.source_path, synced_at=excluded.synced_at",
-                (manifest["name"], info["source_path"], stamp),
+                "INSERT INTO skill_sources(skill_name, source_path, exclude_json, synced_at) VALUES(?,?,?,?) "
+                "ON CONFLICT(skill_name) DO UPDATE SET source_path=excluded.source_path, exclude_json=excluded.exclude_json, synced_at=excluded.synced_at",
+                (manifest["name"], info["source_path"], excludes_json, stamp),
             )
             audit(
                 db,
                 "skill.imported_local",
                 manifest["name"],
-                {"source_path": info["source_path"], "version": published["version_id"]},
+                {
+                    "source_path": info["source_path"],
+                    "version": published["version_id"],
+                    "excluded": len(info["exclude_paths"]),
+                },
             )
 
         await self.store.write(bind_source)
@@ -563,15 +715,20 @@ class Catalog:
     async def sync_local(self, name: str) -> dict:
         row = await self.store.read(
             lambda db: db.execute(
-                "SELECT source_path FROM skill_sources WHERE skill_name=?", (name,)
+                "SELECT source_path, exclude_json FROM skill_sources WHERE skill_name=?", (name,)
             ).fetchone()
         )
         if not row:
             raise Problem("SKILL_SOURCE_NOT_FOUND", "该 Skill 未绑定本机目录，无法同步", 404)
         existing = await self.get(name, "latest")
         has_manifest = (Path(row["source_path"]) / "skill.json").is_file()
+        try:
+            excludes = json.loads(row["exclude_json"] or "[]")
+        except ValueError:
+            excludes = []
         return await self.import_local(
             row["source_path"],
             name=name,
             allowed_tools=None if has_manifest else existing["manifest"].get("allowed_tools"),
+            exclude_paths=excludes,
         )

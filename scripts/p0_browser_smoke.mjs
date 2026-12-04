@@ -104,11 +104,13 @@ try {
   await page.locator(".local-skill-item").first().waitFor();
   assert((await page.locator(".local-skill-item").count()) >= 1, "Should discover real host skills");
 
+  await page.getByLabel(/包含隐藏目录/).check();
+  await page.locator(".local-skill-item").first().waitFor();
   if (localSkillDir) {
     await page.locator('input[aria-label="自定义本机 Skill 目录路径"]').fill(localSkillDir);
     await page.getByRole("button", { name: "扫描目录", exact: true }).click();
     await page.locator(".local-skill-item").first().click();
-    await page.locator(".local-file-list").getByText("helper.py").waitFor();
+    await page.locator(".local-file-checks").getByText("helper.py").waitFor();
     await page.screenshot({ path: path.join(evidence, "p0-2-local-skill-import.png") });
     await page.getByRole("button", { name: "一键导入并发布", exact: true }).click();
     await page.getByRole("status").filter({ hasText: "已从本机导入并发布" }).waitFor();
@@ -141,6 +143,12 @@ try {
   const tplSelect = page.getByLabel("选择 CardKit 官方模板");
   await tplSelect.waitFor();
   assert((await tplSelect.locator("option").count()) >= 2, "Saved CardKit template should be listed");
+
+  // Verify Feishu multi-Bot panel opens cleanly
+  await page.getByRole("button", { name: "取消", exact: true }).click();
+  await page.getByRole("button", { name: "通知渠道", exact: true }).click();
+  await page.getByRole("button", { name: "切换 / 新增机器人", exact: true }).click();
+  await page.getByRole("region", { name: "飞书机器人管理" }).waitFor();
 
   assert.equal(
     await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth),

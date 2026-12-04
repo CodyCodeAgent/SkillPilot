@@ -357,3 +357,96 @@ def test_resolve_lark_binary_fallback_under_minimal_path(tmp_path, monkeypatch):
     monkeypatch.setenv("HOME", str(tmp_path))
     monkeypatch.setenv("PATH", "")
     assert resolve_lark_binary("lark-cli") == str(fake)
+
+
+async def test_multi_bot_save_list_groups_and_target(runtime, lark_cli):
+    import httpx
+
+    runtime.settings.lark_binary = str(lark_cli)
+
+    async def fake_request(method, url, **kwargs):
+        if "tenant_access_token" in url:
+            assert kwargs["json"]["app_secret"] == "sec_bot_2"
+            return httpx.Response(200, json={"code": 0, "tenant_access_token": "t-secret-tok"})
+        if "bot/v3/info" in url:
+            return httpx.Response(
+                200, json={"code": 0, "bot": {"app_name": "财务日报Bot", "open_id": "ou_bot_2"}}
+            )
+        if "im/v1/chats" in url:
+            return httpx.Response(
+                200,
+                json={
+                    "code": 0,
+                    "data": {
+                        "items": [{"chat_id": "oc_bot2_grp", "name": "财务播报群"}],
+                        "has_more": False,
+                    },
+                },
+            )
+        raise AssertionError(f"unexpected url {url}")
+
+    runtime.feishu.network.request = fake_request
+    saved = await runtime.feishu.save_bot("财务Bot", "cli_bot_2", "sec_bot_2")
+    assert saved["bot_name"] == "财务日报Bot"
+    assert "sec_bot_2" not in json.dumps(saved)
+    assert "t-secret-tok" not in json.dumps(saved)
+
+    bots = await runtime.feishu.list_bots()
+    assert len(bots["items"]) == 2
+    assert {b["source"] for b in bots["items"]} == {"lark_cli", "feishu_bot"}
+
+    groups = await runtime.feishu.list_bot_groups(saved["id"])
+    assert groups["items"] == [{"chat_id": "oc_bot2_grp", "name": "财务播报群"}]
+
+    target = await runtime.feishu.create_bot_target("oc_bot2_grp", bot_id=saved["id"])
+    assert target["kind"] == "feishu_app"
+    assert target["config"]["transport"] == "open_api"
+    assert target["config"]["bot_name"] == "财务日报Bot"
+    assert "sec_bot_2" not in json.dumps(target)
+    reused = await runtime.feishu.create_bot_target("oc_bot2_grp", bot_id=saved["id"])
+    assert reused["id"] == target["id"]
+
+
+def test_multi_bot_api_routes(tmp_path, monkeypatch):
+    import httpx
+    from codyautomation.api import create_app
+    from fastapi.testclient import TestClient
+
+    settings = Settings(data_dir=tmp_path / "data", key_path=tmp_path / "key")
+    with TestClient(create_app(settings, workers=False)) as client:
+        async def fake_request(method, url, **kwargs):
+            if "tenant_access_token" in url:
+                return httpx.Response(200, json={"code": 0, "tenant_access_token": "tok"})
+            if "bot/v3/info" in url:
+                return httpx.Response(200, json={"code": 0, "bot": {"app_name": "测试二号Bot", "open_id": "ou_b2"}})
+            if "im/v1/chats" in url:
+                return httpx.Response(
+                    200, json={"code": 0, "data": {"items": [{"chat_id": "oc_b2_g1", "name": "二号测试群"}]}}
+                )
+            raise AssertionError(url)
+
+        monkeypatch.setattr(client.app.state.runtime.feishu.network, "request", fake_request)
+        login = client.post(
+            "/api/v1/auth/login",
+            json={
+                "username": "admin",
+                "password": (settings.data_dir / "initial-password").read_text().strip(),
+            },
+        ).json()
+        client.headers["X-CSRF-Token"] = login["csrf_token"]
+        client.post("/api/v1/auth/password", json={"password": "Only-Bot-API-Test-2026"})
+
+        bot = client.post(
+            "/api/v1/notifications/feishu/bots",
+            json={"name": "二号Bot", "app_id": "cli_b2", "app_secret": "sec_b2"},
+        )
+        assert bot.status_code == 201 and bot.json()["bot_name"] == "测试二号Bot"
+        bid = bot.json()["id"]
+        assert any(b["id"] == bid for b in client.get("/api/v1/notifications/feishu/bots").json()["items"])
+        grps = client.get("/api/v1/notifications/feishu/groups", params={"bot_id": bid})
+        assert grps.status_code == 200 and grps.json()["items"][0]["chat_id"] == "oc_b2_g1"
+        tgt = client.post(
+            "/api/v1/notifications/feishu/targets",
+            json={"chat_id": "oc_b2_g1", "bot_id": bid},
+        )
+        assert tgt.status_code == 201 and tgt.json()["config"]["transport"] == "open_api"

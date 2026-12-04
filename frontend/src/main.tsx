@@ -1697,7 +1697,7 @@ function TaskEditor({
               {connections
                 .filter(
                   (c: Obj) =>
-                    !["model", "environment", "engine"].includes(c.kind),
+                    !["model", "environment", "engine", "feishu_bot"].includes(c.kind),
                 )
                 .map((c: Obj) => (
                   <option key={c.id} value={c.id}>

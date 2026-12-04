@@ -76,6 +76,7 @@ class Runtime:
             await self.recover()
             await self.card_refinements.recover()
             self.network = Network(self.settings)
+            self.feishu.network = self.network
             self.delivery = Delivery(self.store, self.vault, self.network, self.feishu)
             from .builtins import install
 

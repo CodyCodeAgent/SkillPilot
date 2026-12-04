@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from "react";
 import {
   ArrowRight,
+  BookmarkPlus,
   BookOpen,
   Folder,
   FolderOpen,
@@ -353,30 +354,37 @@ export function LocalSkillImportModal({
 }) {
   const [tab, setTab] = useState<"host" | "upload">("host");
   const [customPath, setCustomPath] = useState("");
+  const [includeHidden, setIncludeHidden] = useState(false);
   const [query, setQuery] = useState("");
   const [roots, setRoots] = useState<string[]>([]);
+  const [customRoots, setCustomRoots] = useState<string[]>([]);
   const [items, setItems] = useState<Obj[]>([]);
   const [scanning, setScanning] = useState(false);
+  const [savingRoots, setSavingRoots] = useState(false);
   const [inspecting, setInspecting] = useState(false);
   const [importing, setImporting] = useState(false);
   const [selected, setSelected] = useState<Obj | null>(null);
   const [detail, setDetail] = useState<Obj | null>(null);
+  const [excludePaths, setExcludePaths] = useState<string[]>([]);
   const [name, setName] = useState("");
   const [displayName, setDisplayName] = useState("");
   const [description, setDescription] = useState("");
   const [error, setError] = useState("");
 
-  // Browser folder state
   const [uploadDraft, setUploadDraft] = useState<Obj | null>(null);
   const [uploadSkipped, setUploadSkipped] = useState<string[]>([]);
 
-  async function scan(pathArg?: string) {
+  async function scan(pathArg?: string, hiddenArg = includeHidden) {
     setScanning(true);
     setError("");
     try {
-      const qs = pathArg && pathArg.trim() ? "?path=" + encodeURIComponent(pathArg.trim()) : "";
+      const params = new URLSearchParams();
+      if (pathArg && pathArg.trim()) params.set("path", pathArg.trim());
+      if (hiddenArg) params.set("include_hidden", "true");
+      const qs = params.toString() ? "?" + params.toString() : "";
       const res = await request("/skills/local" + qs);
       setRoots(res.roots || []);
+      if (res.custom_roots) setCustomRoots(res.custom_roots);
       setItems(res.items || []);
       if (!res.items?.length) {
         setSelected(null);
@@ -390,27 +398,75 @@ export function LocalSkillImportModal({
   }
 
   useEffect(() => {
-    scan();
+    scan("", false);
   }, []);
 
-  async function inspectItem(item: Obj) {
+  async function saveCustomRoot() {
+    if (!customPath.trim()) return;
+    setSavingRoots(true);
+    setError("");
+    try {
+      const res = await request("/skills/local/roots", "PUT", {
+        roots: [...customRoots, customPath.trim()],
+      });
+      setCustomRoots(res.roots || []);
+      setCustomPath("");
+      await scan("", includeHidden);
+    } catch (e: any) {
+      setError(e.message);
+    } finally {
+      setSavingRoots(false);
+    }
+  }
+
+  async function removeCustomRoot(target: string) {
+    setSavingRoots(true);
+    setError("");
+    try {
+      const res = await request("/skills/local/roots", "PUT", {
+        roots: customRoots.filter((r) => r !== target),
+      });
+      setCustomRoots(res.roots || []);
+      await scan(customPath, includeHidden);
+    } catch (e: any) {
+      setError(e.message);
+    } finally {
+      setSavingRoots(false);
+    }
+  }
+
+  async function inspectItem(item: Obj, nextExcludes?: string[]) {
     setSelected(item);
-    setDetail(null);
+    const excludes = nextExcludes ?? item.exclude_paths ?? [];
+    setExcludePaths(excludes);
+    if (nextExcludes === undefined) setDetail(null);
     setInspecting(true);
     setError("");
     try {
       const res = await request("/skills/local/inspect", "POST", {
         source_path: item.source_path,
+        exclude_paths: excludes,
       });
       setDetail(res);
-      setName(res.manifest.name);
-      setDisplayName(res.manifest.display_name);
-      setDescription(res.manifest.description);
+      if (nextExcludes === undefined) {
+        setName(res.manifest.name);
+        setDisplayName(res.manifest.display_name);
+        setDescription(res.manifest.description);
+      }
     } catch (e: any) {
       setError(e.message);
     } finally {
       setInspecting(false);
     }
+  }
+
+  function toggleExclude(pathValue: string) {
+    if (!selected) return;
+    const exists = excludePaths.includes(pathValue);
+    const next = exists
+      ? excludePaths.filter((p) => p !== pathValue)
+      : [...excludePaths, pathValue];
+    inspectItem(selected, next);
   }
 
   async function importHostSkill() {
@@ -424,6 +480,7 @@ export function LocalSkillImportModal({
         display_name: displayName.trim(),
         description: description.trim(),
         allowed_tools: detail.manifest.allowed_tools || [],
+        exclude_paths: excludePaths,
       });
       onImported(res);
     } catch (e: any) {
@@ -456,7 +513,7 @@ export function LocalSkillImportModal({
       try {
         const buf = await f.arrayBuffer();
         const text = decoder.decode(buf);
-        if (rel === "SKILL.md") {
+        if (rel === "SKILL.md" || rel === "skill.md") {
           skillMdText = text;
           totalBytes += buf.byteLength;
         } else {
@@ -515,7 +572,8 @@ export function LocalSkillImportModal({
       it.folder_name.toLowerCase().includes(q) ||
       it.suggested_name.toLowerCase().includes(q) ||
       it.display_name.toLowerCase().includes(q) ||
-      it.description.toLowerCase().includes(q)
+      it.description.toLowerCase().includes(q) ||
+      (it.root_dir || "").toLowerCase().includes(q)
     );
   });
 
@@ -528,7 +586,7 @@ export function LocalSkillImportModal({
         tab === "host" ? (
           <>
             <span className="footer-note">
-              导入后会在平台保存不可变版本快照，并记录本机目录以支持后续同步。
+              支持 3 层递归扫描、自定义常用目录与勾选剔除无关大目录，同步时保留排除规则。
             </span>
             <button onClick={onClose}>取消</button>
             <Button
@@ -613,19 +671,59 @@ export function LocalSkillImportModal({
           <div className="local-scan-bar">
             <input
               aria-label="自定义本机 Skill 目录路径"
-              placeholder="输入后台本机目录路径，例如 ~/.agents/skills 或单个 Skill 目录（留空扫描默认目录）"
+              placeholder="输入后台本机目录路径，例如 ~/aihub-alert-triage/skills（留空扫描默认与常用目录）"
               value={customPath}
               onChange={(e) => setCustomPath(e.target.value)}
             />
-            <Button loading={scanning} onClick={() => scan(customPath)}>
+            <Button loading={scanning} onClick={() => scan(customPath, includeHidden)}>
               <FolderOpen size={15} />
               扫描目录
             </Button>
+            <Button
+              loading={savingRoots}
+              disabled={!customPath.trim()}
+              onClick={saveCustomRoot}
+              title="保存为常用扫描目录，下次打开自动扫描"
+            >
+              <BookmarkPlus size={15} />
+              存为常用
+            </Button>
           </div>
-          {roots.length > 0 && (
-            <p className="muted local-roots-note">
-              已扫描：{roots.join(" · ")}
-            </p>
+          <div className="local-scan-options">
+            <label className="template-req-check">
+              <input
+                type="checkbox"
+                checked={includeHidden}
+                onChange={(e) => {
+                  const next = e.target.checked;
+                  setIncludeHidden(next);
+                  scan(customPath, next);
+                }}
+              />
+              包含隐藏目录（例如 <code>.system</code>）
+            </label>
+            {roots.length > 0 && (
+              <span className="muted local-roots-note">
+                已扫描：{roots.join(" · ")}
+              </span>
+            )}
+          </div>
+          {customRoots.length > 0 && (
+            <div className="local-roots-chips">
+              <small>已保存常用目录：</small>
+              {customRoots.map((r) => (
+                <span className="local-root-chip" key={r}>
+                  {r}
+                  <button
+                    type="button"
+                    aria-label={`移除常用目录 ${r}`}
+                    onClick={() => removeCustomRoot(r)}
+                  >
+                    <X size={12} />
+                  </button>
+                </span>
+              ))}
+            </div>
           )}
           <div className="local-filter-bar">
             <Search size={14} />
@@ -641,7 +739,7 @@ export function LocalSkillImportModal({
             <div className="local-skill-list" role="listbox" aria-label="本机 Skill 列表">
               {filtered.length === 0 ? (
                 <div className="inline-empty">
-                  {scanning ? "正在扫描本机目录…" : "未在当前目录下发现包含 SKILL.md 的目录"}
+                  {scanning ? "正在递归扫描本机目录…" : "未在当前目录下发现包含 SKILL.md 的目录"}
                 </div>
               ) : (
                 filtered.map((item) => (
@@ -660,7 +758,7 @@ export function LocalSkillImportModal({
                         <span className="local-installed-pill">已导入</span>
                       )}
                     </div>
-                    <small>{item.folder_name} → {item.suggested_name}</small>
+                    <small>{item.relative_dir || item.folder_name} → {item.suggested_name}</small>
                     <p>{item.description}</p>
                   </button>
                 ))
@@ -672,7 +770,7 @@ export function LocalSkillImportModal({
                 <div className="inline-empty">
                   点击左侧任意本机 Skill，即可检查文件与准备导入。
                 </div>
-              ) : inspecting ? (
+              ) : inspecting && !detail ? (
                 <div className="inline-empty">正在解析 SKILL.md 与目录文件…</div>
               ) : detail ? (
                 <div>
@@ -702,8 +800,9 @@ export function LocalSkillImportModal({
                     />
                   </Field>
                   <p className="muted">
-                    包含 SKILL.md 与 {detail.file_count} 个附加文本文件，共{" "}
-                    {Math.max(1, Math.round(detail.total_bytes / 1024))} KiB。
+                    已选 SKILL.md 与 {detail.file_count} 个附加文本文件，共{" "}
+                    {Math.max(1, Math.round(detail.total_bytes / 1024))} KiB
+                    {excludePaths.length > 0 ? `（已排除 ${excludePaths.length} 项）` : ""}。
                   </p>
                   {detail.warnings?.length > 0 && (
                     <div className="local-warnings">
@@ -712,14 +811,40 @@ export function LocalSkillImportModal({
                       ))}
                     </div>
                   )}
-                  {Object.keys(detail.files || {}).length > 0 && (
-                    <details open>
-                      <summary>附加文件 ({Object.keys(detail.files).length})</summary>
-                      <ul className="local-file-list">
-                        {Object.keys(detail.files).map((f) => (
-                          <li key={f}>{f}</li>
+                  {detail.top_dirs?.length > 0 && (
+                    <div className="local-exclude-dirs">
+                      <small>按子目录快速排除/保留（适合剔除 workspace 等大目录）：</small>
+                      <div>
+                        {detail.top_dirs.map((d: Obj) => (
+                          <button
+                            key={d.dir}
+                            type="button"
+                            className={"local-dir-toggle" + (d.excluded ? " excluded" : "")}
+                            onClick={() => toggleExclude(d.dir)}
+                          >
+                            {d.excluded ? "已排除 " : "包含 "}
+                            {d.dir} ({d.file_count} 文件 · {Math.max(1, Math.round(d.total_bytes / 1024))} KiB)
+                          </button>
                         ))}
-                      </ul>
+                      </div>
+                    </div>
+                  )}
+                  {detail.all_files?.length > 0 && (
+                    <details open={detail.over_limit || detail.all_files.length <= 15}>
+                      <summary>包含文件勾选（共 {detail.all_files.length} 个文本文件）</summary>
+                      <div className="local-file-checks">
+                        {detail.all_files.map((f: Obj) => (
+                          <label key={f.path}>
+                            <input
+                              type="checkbox"
+                              checked={!f.excluded}
+                              onChange={() => toggleExclude(f.path)}
+                            />
+                            <span>{f.path}</span>
+                            <small>{Math.max(1, Math.round(f.bytes / 1024))} KiB</small>
+                          </label>
+                        ))}
+                      </div>
                     </details>
                   )}
                   {detail.skipped_files?.length > 0 && (

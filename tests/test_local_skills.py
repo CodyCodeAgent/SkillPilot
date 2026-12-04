@@ -145,3 +145,90 @@ def test_local_skill_api_auth_validation_and_import(tmp_path):
         synced = client.post("/api/v1/skills/demo-local/sync-local")
         assert synced.status_code == 201
         assert synced.json()["version_id"] != body["version_id"]
+
+
+async def test_recursive_hidden_custom_roots_and_exclusions(runtime, tmp_path):
+    root = tmp_path / "custom-skills"
+    nested = root / "team" / "nested_skill"
+    nested.mkdir(parents=True)
+    (nested / "skill.md").write_text("嵌套小写 skill.md 示例", encoding="utf-8")
+
+    hidden = root / ".system" / "sys-tool"
+    hidden.mkdir(parents=True)
+    (hidden / "SKILL.md").write_text("---\nname: sys-tool\ndescription: hidden\n---\n\nbody\n")
+
+    # Without include_hidden, nested skill is found and hidden is skipped
+    d1 = await runtime.catalog.discover_local(custom_path=str(root), include_hidden=False)
+    names1 = {i["suggested_name"] for i in d1["items"]}
+    assert "nested-skill" in names1 and "sys-tool" not in names1
+
+    d2 = await runtime.catalog.discover_local(custom_path=str(root), include_hidden=True)
+    names2 = {i["suggested_name"] for i in d2["items"]}
+    assert {"nested-skill", "sys-tool"} <= names2
+
+    # Save custom root and confirm default discovery includes it
+    saved_roots = await runtime.catalog.set_custom_roots([str(root)])
+    assert str(root.resolve()) in saved_roots
+    d3 = await runtime.catalog.discover_local()
+    assert any(i["suggested_name"] == "nested-skill" for i in d3["items"])
+
+    # Large skill with workspace/ excluded imports & syncs cleanly
+    big = tmp_path / "large-with-ws"
+    big.mkdir()
+    (big / "SKILL.md").write_text("---\nname: large-with-ws\ndescription: big\n---\n\nbody\n")
+    (big / "scripts").mkdir()
+    (big / "scripts" / "query.py").write_text("print('v1')\n")
+    (big / "workspace").mkdir()
+    (big / "workspace" / "dump.txt").write_text("x" * (520 * 1024))
+
+    over = await runtime.catalog.inspect_local(str(big))
+    assert over["over_limit"] is True
+
+    filtered = await runtime.catalog.inspect_local(str(big), exclude_paths=["workspace/"])
+    assert filtered["over_limit"] is False
+    assert "scripts/query.py" in filtered["files"]
+    assert "workspace/dump.txt" not in filtered["files"]
+
+    imported = await runtime.catalog.import_local(str(big), exclude_paths=["workspace/"])
+    assert imported["exclude_paths"] == ["workspace/"]
+    assert "scripts/query.py" in imported["files"]
+
+    (big / "scripts" / "query.py").write_text("print('v2')\n")
+    synced = await runtime.catalog.sync_local("large-with-ws")
+    assert synced["files"]["scripts/query.py"] == "print('v2')\n"
+
+
+def test_local_skill_roots_and_exclude_api(tmp_path):
+    custom_root = tmp_path / "extra-skills"
+    skill_dir = custom_root / "group" / "my_skill"
+    skill_dir.mkdir(parents=True)
+    (skill_dir / "SKILL.md").write_text("测试内容", encoding="utf-8")
+    (skill_dir / "big").mkdir()
+    (skill_dir / "big" / "huge.txt").write_text("a" * (520 * 1024), encoding="utf-8")
+
+    settings = Settings(data_dir=tmp_path / "data", key_path=tmp_path / "key")
+    with TestClient(create_app(settings, workers=False)) as client:
+        login = client.post(
+            "/api/v1/auth/login",
+            json={
+                "username": "admin",
+                "password": (settings.data_dir / "initial-password").read_text().strip(),
+            },
+        ).json()
+        client.headers["X-CSRF-Token"] = login["csrf_token"]
+        client.post("/api/v1/auth/password", json={"password": "Only-Local-Roots-Test-2026"})
+
+        saved = client.put("/api/v1/skills/local/roots", json={"roots": [str(custom_root)]})
+        assert saved.status_code == 200
+        assert client.get("/api/v1/skills/local/roots").json()["roots"] == [str(custom_root.resolve())]
+
+        scan = client.get("/api/v1/skills/local", params={"path": str(custom_root)})
+        assert scan.status_code == 200
+        assert scan.json()["items"][0]["suggested_name"] == "my-skill"
+
+        imported = client.post(
+            "/api/v1/skills/local/import",
+            json={"source_path": str(skill_dir), "exclude_paths": ["big/"]},
+        )
+        assert imported.status_code == 201
+        assert imported.json()["exclude_paths"] == ["big/"]

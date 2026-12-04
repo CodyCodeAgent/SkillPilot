@@ -36,7 +36,7 @@ CREATE TABLE IF NOT EXISTS skill_versions(
  PRIMARY KEY(skill_name,version_id));
 CREATE TABLE IF NOT EXISTS skill_sources(
  skill_name TEXT PRIMARY KEY REFERENCES skills(name),
- source_path TEXT NOT NULL, synced_at INTEGER NOT NULL);
+ source_path TEXT NOT NULL, exclude_json TEXT NOT NULL DEFAULT '[]', synced_at INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS secrets(id TEXT PRIMARY KEY, ciphertext TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS connections(id TEXT PRIMARY KEY,name TEXT NOT NULL,kind TEXT NOT NULL,revision INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS connection_versions(
@@ -126,6 +126,9 @@ class Store:
         self.db.execute("PRAGMA journal_mode=WAL")
         self.db.execute("PRAGMA synchronous=FULL")
         self.db.executescript(SCHEMA)
+        cols = {r[1] for r in self.db.execute("PRAGMA table_info(skill_sources)").fetchall()}
+        if "exclude_json" not in cols:
+            self.db.execute("ALTER TABLE skill_sources ADD COLUMN exclude_json TEXT NOT NULL DEFAULT '[]'")
         self.db.execute("INSERT OR IGNORE INTO schema_migrations VALUES(1,?)", (now_ms(),))
 
     async def open(self):

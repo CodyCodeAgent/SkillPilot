@@ -15,6 +15,8 @@ import time
 from pathlib import Path
 from urllib.parse import urlsplit
 
+import httpx
+
 from .domain import ConnectionInput, Problem
 from .store import new_id
 
@@ -47,6 +49,7 @@ class Feishu:
         self.cache = None
         self.checked_at = 0
         self.login_lock = asyncio.Lock()
+        self.network = None
 
     async def configuration(self):
         row = await self.vault.store.read(
@@ -238,6 +241,190 @@ class Feishu:
             if existing["kind"] == "feishu_app" and existing["config"] == config:
                 return existing
         return await self.vault.save(ConnectionInput(name=selected["name"], kind="feishu_app", config=config))
+
+    async def verify_app_bot(self, app_id: str, app_secret: str) -> dict:
+        if not self.network:
+            raise Problem("FEISHU_NETWORK_UNAVAILABLE", "网络客户端尚未就绪", 503)
+        try:
+            token_resp = await self.network.request(
+                "POST",
+                "https://open.feishu.cn/open-apis/auth/v3/tenant_access_token/internal",
+                json={"app_id": app_id, "app_secret": app_secret},
+            )
+            token_data = token_resp.json()
+        except (httpx.HTTPError, ValueError) as exc:
+            raise Problem("FEISHU_AUTH_FAILED", "连接飞书认证接口失败，请检查网络或凭据") from exc
+        if token_resp.status_code != 200 or token_data.get("code") != 0 or not token_data.get("tenant_access_token"):
+            raise Problem("FEISHU_AUTH_FAILED", "飞书应用凭据校验失败，请核对 App ID 与 App Secret")
+        token = token_data["tenant_access_token"]
+        try:
+            info_resp = await self.network.request(
+                "GET",
+                "https://open.feishu.cn/open-apis/bot/v3/info",
+                headers={"Authorization": "Bearer " + token},
+            )
+            info_data = info_resp.json()
+        except (httpx.HTTPError, ValueError) as exc:
+            raise Problem("FEISHU_BOT_UNAVAILABLE", "读取飞书机器人信息失败，请检查网络与机器人能力开关") from exc
+        if info_resp.status_code != 200 or info_data.get("code") != 0 or not isinstance(info_data.get("bot"), dict):
+            raise Problem("FEISHU_BOT_UNAVAILABLE", "未能获取该应用的机器人信息，请确认已在飞书开放平台开启机器人能力")
+        bot = info_data["bot"]
+        return {
+            "app_id": app_id,
+            "bot_name": bot.get("app_name") or app_id,
+            "bot_open_id": bot.get("open_id"),
+            "token": token,
+        }
+
+    async def list_bots(self) -> dict:
+        status = await self.status()
+        items = []
+        if status["installed"] and status["configured"]:
+            items.append(
+                {
+                    "id": "lark_cli",
+                    "source": "lark_cli",
+                    "name": status["bot"]["name"] or status["app_id"] or "默认机器人",
+                    "app_id": status["app_id"],
+                    "bot_name": status["bot"]["name"],
+                    "bot_open_id": status["bot"]["open_id"],
+                    "profile": status["profile"],
+                    "verified": bool(status["bot"]["verified"]),
+                }
+            )
+        for conn in await self.vault.list():
+            if conn["kind"] == "feishu_bot":
+                cfg = conn["config"]
+                items.append(
+                    {
+                        "id": conn["id"],
+                        "source": "feishu_bot",
+                        "name": conn["name"],
+                        "app_id": cfg.get("app_id"),
+                        "bot_name": cfg.get("bot_name") or conn["name"],
+                        "bot_open_id": cfg.get("bot_open_id"),
+                        "verified": True,
+                        "revision": conn["revision"],
+                    }
+                )
+        return {"items": items}
+
+    async def save_bot(self, name: str, app_id: str, app_secret: str) -> dict:
+        app_id = app_id.strip()
+        app_secret = app_secret.strip()
+        if not app_id or not app_secret:
+            raise Problem("CONNECTION_INCOMPLETE", "请填写飞书应用的 App ID 与 App Secret")
+        info = await self.verify_app_bot(app_id, app_secret)
+        existing = next(
+            (
+                c
+                for c in await self.vault.list()
+                if c["kind"] == "feishu_bot" and c["config"].get("app_id") == app_id
+            ),
+            None,
+        )
+        display = name.strip() or info["bot_name"]
+        payload = ConnectionInput(
+            name=display,
+            kind="feishu_bot",
+            config={
+                "app_id": app_id,
+                "app_secret": app_secret,
+                "bot_name": info["bot_name"],
+                "bot_open_id": info["bot_open_id"],
+            },
+            expected_revision=existing["revision"] if existing else None,
+        )
+        saved = await self.vault.save(payload, existing["id"] if existing else None)
+        return {
+            "id": saved["id"],
+            "source": "feishu_bot",
+            "name": saved["name"],
+            "app_id": saved["config"].get("app_id"),
+            "bot_name": saved["config"].get("bot_name") or saved["name"],
+            "bot_open_id": saved["config"].get("bot_open_id"),
+            "verified": True,
+            "revision": saved["revision"],
+        }
+
+    async def list_bot_groups(self, bot_id: str = "lark_cli", identity: str = "bot", cursor: str = "") -> dict:
+        if not bot_id or bot_id == "lark_cli":
+            return await self.groups(identity, cursor)
+        if len(cursor) > 4096:
+            raise Problem("INVALID_FEISHU_QUERY", "群列表查询参数无效")
+        bot = await self.vault.get(bot_id, reveal=True)
+        if bot["kind"] != "feishu_bot":
+            raise Problem("CONNECTION_KIND", "所选连接不是飞书机器人")
+        info = await self.verify_app_bot(bot["config"]["app_id"], bot["config"]["app_secret"])
+        params = {"page_size": "100"}
+        if cursor:
+            params["page_token"] = cursor
+        try:
+            resp = await self.network.request(
+                "GET",
+                "https://open.feishu.cn/open-apis/im/v1/chats",
+                headers={"Authorization": "Bearer " + info["token"]},
+                params=params,
+            )
+            body = resp.json()
+        except (httpx.HTTPError, ValueError) as exc:
+            raise Problem("FEISHU_PERMISSION_OR_CONNECTION", "读取该机器人群列表失败，请检查网络或权限") from exc
+        if resp.status_code != 200 or body.get("code") != 0:
+            raise Problem(
+                "FEISHU_PERMISSION_OR_CONNECTION",
+                "飞书拒绝了群列表请求，请确认该应用已开通 im:chat:readonly 或 im:chat 权限",
+            )
+        data = body.get("data", {})
+        return {
+            "items": [
+                {"chat_id": row["chat_id"], "name": row.get("name") or row["chat_id"]}
+                for row in data.get("items", [])
+                if row.get("chat_id")
+            ],
+            "next_cursor": data.get("page_token") if data.get("has_more") else None,
+            "identity": "bot",
+            "app_id": info["app_id"],
+            "bot_id": bot_id,
+            "bot_name": info["bot_name"],
+        }
+
+    async def create_bot_target(self, chat_id: str, cursor: str = "", bot_id: str = "lark_cli") -> dict:
+        if not bot_id or bot_id == "lark_cli":
+            return await self.target(chat_id, cursor)
+        bot = await self.vault.get(bot_id, reveal=True)
+        if bot["kind"] != "feishu_bot":
+            raise Problem("CONNECTION_KIND", "所选连接不是飞书机器人")
+        groups = await self.list_bot_groups(bot_id, "bot", cursor)
+        selected = next((row for row in groups["items"] if row["chat_id"] == chat_id), None)
+        if not selected:
+            raise Problem("BOT_NOT_IN_CHAT", "该群不在所选机器人的群列表中，请先将该机器人加入群再刷新")
+        cfg = bot["config"]
+        for existing in await self.vault.list():
+            ec = existing["config"]
+            if (
+                existing["kind"] == "feishu_app"
+                and ec.get("transport") == "open_api"
+                and ec.get("app_id") == cfg["app_id"]
+                and ec.get("chat_id") == chat_id
+                and ec.get("bot_id") == bot_id
+            ):
+                return existing
+        return await self.vault.save(
+            ConnectionInput(
+                name=selected["name"],
+                kind="feishu_app",
+                config={
+                    "transport": "open_api",
+                    "bot_id": bot_id,
+                    "app_id": cfg["app_id"],
+                    "app_secret": cfg["app_secret"],
+                    "bot_open_id": cfg.get("bot_open_id"),
+                    "bot_name": cfg.get("bot_name") or bot_id,
+                    "chat_id": chat_id,
+                    "chat_name": selected["name"],
+                },
+            )
+        )
 
     async def start_login(self, owner):
         async with self.login_lock:

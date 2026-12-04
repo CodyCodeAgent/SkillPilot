@@ -79,8 +79,13 @@ class CardTemplateTest(CardTemplatePreview):
     target_id: str = Field(min_length=1, max_length=100)
 
 
+class LocalSkillRoots(Payload):
+    roots: list[str] = Field(default_factory=list, max_length=20)
+
+
 class LocalSkillInspect(Payload):
     source_path: str = Field(min_length=1, max_length=4096)
+    exclude_paths: list[str] = Field(default_factory=list, max_length=200)
 
 
 class LocalSkillImport(LocalSkillInspect):
@@ -107,6 +112,13 @@ class TestConnection(Payload):
 class FeishuTarget(Payload):
     chat_id: str = Field(pattern=r"^oc_[A-Za-z0-9_]{3,128}$")
     cursor: str = Field(default="", max_length=4096)
+    bot_id: str = Field(default="lark_cli", min_length=1, max_length=100)
+
+
+class FeishuBotCreate(Payload):
+    name: str = Field(default="", max_length=120)
+    app_id: str = Field(min_length=1, max_length=128)
+    app_secret: str = Field(min_length=1, max_length=256)
 
 
 class BodyLimit:
@@ -152,6 +164,7 @@ def validate_connection(value: ConnectionInput, creating: bool):
     required = {
         "model": ("model", "api_key"),
         "feishu_app": ("app_id", "app_secret", "chat_id"),
+        "feishu_bot": ("app_id", "app_secret"),
         "feishu_webhook": ("url",),
         "http": ("url",),
         "environment": ("workdir",),
@@ -340,17 +353,27 @@ def create_app(settings: Settings | None = None, workers=True, static_dir: Path 
     async def skills():
         return {"items": await runtime.catalog.list()}
 
+    @app.get(API + "/skills/local/roots")
+    async def local_skill_roots():
+        return {"roots": await runtime.catalog.get_custom_roots()}
+
+    @app.put(API + "/skills/local/roots")
+    async def save_local_skill_roots(value: LocalSkillRoots):
+        return {"roots": await runtime.catalog.set_custom_roots(value.roots)}
+
     @app.get(API + "/skills/local")
-    async def local_skills(path: str | None = None):
+    async def local_skills(path: str | None = None, include_hidden: bool = False):
         workspaces = [str(settings.data_dir / "workspace")]
         for conn in await runtime.vault.list():
             if conn["kind"] == "environment" and conn["config"].get("workdir"):
                 workspaces.append(conn["config"]["workdir"])
-        return await runtime.catalog.discover_local(custom_path=path, workspace=workspaces)
+        return await runtime.catalog.discover_local(
+            custom_path=path, workspace=workspaces, include_hidden=include_hidden
+        )
 
     @app.post(API + "/skills/local/inspect")
     async def inspect_local_skill(value: LocalSkillInspect):
-        return await runtime.catalog.inspect_local(value.source_path)
+        return await runtime.catalog.inspect_local(value.source_path, exclude_paths=value.exclude_paths)
 
     @app.post(API + "/skills/local/import", status_code=201)
     async def import_local_skill(value: LocalSkillImport):
@@ -361,6 +384,7 @@ def create_app(settings: Settings | None = None, workers=True, static_dir: Path 
                 display_name=value.display_name,
                 description=value.description,
                 allowed_tools=value.allowed_tools,
+                exclude_paths=value.exclude_paths,
             )
         )
 
@@ -506,13 +530,21 @@ def create_app(settings: Settings | None = None, workers=True, static_dir: Path 
     async def feishu_status(refresh: bool = False):
         return await runtime.feishu.status(refresh=refresh)
 
+    @app.get(API + "/notifications/feishu/bots")
+    async def feishu_bots():
+        return await runtime.feishu.list_bots()
+
+    @app.post(API + "/notifications/feishu/bots", status_code=201)
+    async def create_feishu_bot(value: FeishuBotCreate):
+        return await runtime.feishu.save_bot(value.name, value.app_id, value.app_secret)
+
     @app.get(API + "/notifications/feishu/groups")
-    async def feishu_groups(identity: str = "bot", cursor: str = ""):
-        return await runtime.feishu.groups(identity, cursor)
+    async def feishu_groups(identity: str = "bot", cursor: str = "", bot_id: str = "lark_cli"):
+        return await runtime.feishu.list_bot_groups(bot_id, identity, cursor)
 
     @app.post(API + "/notifications/feishu/targets", status_code=201)
     async def feishu_target(value: FeishuTarget):
-        return await runtime.feishu.target(value.chat_id, value.cursor)
+        return await runtime.feishu.create_bot_target(value.chat_id, value.cursor, value.bot_id)
 
     @app.put(API + "/notifications/feishu/connection")
     async def configure_feishu(value: FeishuCLIConfig):

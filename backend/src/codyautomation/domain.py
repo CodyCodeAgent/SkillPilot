@@ -181,7 +181,7 @@ class SkillResult(Model):
 
 class ConnectionInput(Model):
     name: str = Field(min_length=1, max_length=120)
-    kind: Literal["environment", "engine", "model", "feishu_app", "feishu_webhook", "http"]
+    kind: Literal["environment", "engine", "model", "feishu_app", "feishu_bot", "feishu_webhook", "http"]
     config: dict[str, Any]
     expected_revision: int | None = None
 

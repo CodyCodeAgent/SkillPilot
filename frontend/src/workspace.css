@@ -424,3 +424,26 @@ tbody tr:hover { background: #fbfaff; }
   .guide-health-grid, .guide-roadmap { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .guide-visual-grid { grid-template-columns: 1fr; }
 }
+
+.local-scan-options { display: flex; align-items: center; flex-wrap: wrap; gap: 14px; font-size: 12px; }
+.local-roots-chips { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; font-size: 12px; }
+.local-root-chip { display: inline-flex; align-items: center; gap: 5px; padding: 2px 8px; border-radius: 999px; background: #eeedf9; color: #4f48b0; font-family: ui-monospace, monospace; font-size: 11px; }
+.local-root-chip button { border: 0; background: none; padding: 0; min-height: auto; color: #5d56b5; }
+.local-exclude-dirs { margin: 12px 0; }
+.local-exclude-dirs > small { display: block; color: var(--muted); margin-bottom: 6px; }
+.local-exclude-dirs > div { display: flex; flex-wrap: wrap; gap: 6px; }
+.local-dir-toggle { font-size: 11px; min-height: 28px; padding: 4px 9px; border-radius: 6px; background: #f3f2fa; border-color: #d6d1ee; color: #474199; }
+.local-dir-toggle.excluded { background: #fff5f5; border-color: #ecc8c8; color: #a33b42; text-decoration: line-through; }
+.local-file-checks { display: flex; flex-direction: column; gap: 5px; margin-top: 8px; max-height: 160px; overflow-y: auto; border: 1px solid var(--border); border-radius: 7px; padding: 8px 10px; }
+.local-file-checks label { display: flex; align-items: center; gap: 8px; font-size: 12px; font-family: ui-monospace, monospace; }
+.local-file-checks label span { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.local-file-checks label small { color: var(--muted); flex: none; }
+.feishu-bot-manager { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; margin-top: 14px; padding: 16px; border: 1px solid var(--border); border-radius: 10px; background: #fafafe; }
+.feishu-bot-list, .feishu-bot-form { display: flex; flex-direction: column; gap: 10px; }
+.feishu-bot-item { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 10px 12px; border: 1px solid var(--border); border-radius: 8px; background: #fff; }
+.feishu-bot-item strong { display: block; font-size: 13px; }
+.feishu-bot-item small { font-size: 11px; color: var(--muted); font-family: ui-monospace, monospace; }
+.feishu-bot-item span { font-size: 11px; padding: 2px 7px; border-radius: 4px; background: #eeedf9; color: #514ab4; white-space: nowrap; }
+.feishu-bot-form label { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: #484c61; }
+.destination-bot-select { margin-bottom: 12px; }
+@media (max-width: 960px) { .feishu-bot-manager { grid-template-columns: 1fr; } }
