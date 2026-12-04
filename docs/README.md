@@ -8,7 +8,7 @@
 
 | 文档 | 内容 |
 | --- | --- |
-| [Gemini 交接与评审](GEMINI_HANDOFF.md) | 当前源码与站点、对象及运行机制、接入边界、启动复验和待验收项目 |
+| [Gemini 交接与评审](GEMINI_HANDOFF.md) | 当前实现与验收、启动复验，以及待探索的 CardKit 模板联动方案 |
 | [整体架构](ARCHITECTURE.md) | 业务、技术、运行与部署架构；语言选型 |
 | [模块与详细设计](DETAILED_DESIGN.md) | Skill、任务、Agent 适配、工具权限、数据模型和接口 |
 | [流程与时序](FLOWS_AND_SEQUENCES.md) | 从触发到 Agent 调用工具、结果提交与通知的流程 |
