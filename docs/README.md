@@ -16,7 +16,7 @@
 | [通用卡片设计](card-designer.md) | Skill/Agent 展示建议、预览编辑、样式修订与原生卡片投递 |
 | [校验与实现状态](DESIGN_CHECKS.md) | 文档和功能证据的边界 |
 
-首版使用 Python 3.12、FastAPI、React/TypeScript 和 SQLite。Codex CLI 复用本机登录，Cody SDK 适配 API 模型，两者提供可选择的 Agent 执行能力，新项目独立拥有调度、任务、运行和通知数据。仓库按已确认的私有设置交付。
+首版使用 Python 3.12、FastAPI、React/TypeScript 和 SQLite。Codex CLI 复用本机登录，Cody SDK 适配 API 模型，两者提供可选择的 Agent 执行能力，新项目独立拥有调度、任务、运行和通知数据。项目面向 CodyCodeAgent 组织下的公开源码交付，运行数据与凭据不随仓库分发。
 
 启动页面、编写 Skill 和保存停用任务不需要模型 Key；实际 Agent 运行可选择已登录的 Codex CLI，或配置 API 模型的 Cody SDK。业务系统权限由所用 CLI、脚本或 MCP 的运行环境提供，模型 Key 不代替这些权限。
 

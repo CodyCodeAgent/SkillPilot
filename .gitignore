@@ -11,6 +11,8 @@ frontend/dist/
 backend/src/codyautomation/static/
 .runtime/
 .env
+.env.*
+!.env.example
 *.sqlite3*
 *.key
 *.log

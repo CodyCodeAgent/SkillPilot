@@ -40,6 +40,8 @@ bash install.sh
 开发环境从源码构建（需要 Node 22、Python 3.12）：
 
 ```sh
+git clone https://github.com/CodyCodeAgent/SkillPilot.git
+cd SkillPilot
 python3.12 -m venv .venv
 .venv/bin/python -m pip install -c constraints.txt -e .
 npm --prefix frontend ci
@@ -48,6 +50,8 @@ npm --prefix frontend run build
 .venv/bin/codyautomation init
 .venv/bin/codyautomation serve
 ```
+
+每个安装实例使用自己的管理员密码、工作区、CLI 登录和飞书应用；仓库不包含开发者的运行数据库、凭据或业务资料。
 
 `constraints.txt` 是当前测试环境的解析版本快照，不会主动安装其中所有包。Codex CLI 模式不安装 Cody SDK 或 tiktoken；选择 SDK 时另装 `.[ai]`。老 Linux 缺少合适的 tiktoken 二进制包时可能需要 Rust 编译，本机发行包附带仅适用 CPython 3.12 / Linux x86_64 的 wheel。Docker、macOS 和 Windows 尚未运行验收。
 
