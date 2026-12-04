@@ -24,7 +24,7 @@ with tempfile.TemporaryDirectory() as directory:
         if wheel.suffix != ".whl" or not wheel.is_file():
             raise SystemExit("附加 wheel 路径无效")
         shutil.copy2(wheel, target / "wheels" / wheel.name)
-    for file in ("README.md", "VALIDATION.md", "constraints.txt", "LICENSE", "NOTICE"):
+    for file in ("README.md", "DESIGN.md", "VALIDATION.md", "constraints.txt", "LICENSE", "NOTICE"):
         shutil.copy2(root / file, target / file)
     shutil.copytree(root / "docs", target / "docs")
     shutil.copytree(root / "LICENSES", target / "LICENSES")
