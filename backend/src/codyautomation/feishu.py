@@ -13,7 +13,7 @@ import signal
 import tempfile
 import time
 from pathlib import Path
-from urllib.parse import urlsplit
+from urllib.parse import quote, urlsplit
 
 import httpx
 
@@ -259,7 +259,11 @@ class Feishu:
             token_data = token_resp.json()
         except (httpx.HTTPError, ValueError) as exc:
             raise Problem("FEISHU_AUTH_FAILED", "连接飞书认证接口失败，请检查网络或凭据") from exc
-        if token_resp.status_code != 200 or token_data.get("code") != 0 or not token_data.get("tenant_access_token"):
+        if (
+            token_resp.status_code != 200
+            or token_data.get("code") != 0
+            or not token_data.get("tenant_access_token")
+        ):
             raise Problem("FEISHU_AUTH_FAILED", "飞书应用凭据校验失败，请核对 App ID 与 App Secret")
         token = token_data["tenant_access_token"]
         try:
@@ -270,9 +274,17 @@ class Feishu:
             )
             info_data = info_resp.json()
         except (httpx.HTTPError, ValueError) as exc:
-            raise Problem("FEISHU_BOT_UNAVAILABLE", "读取飞书机器人信息失败，请检查网络与机器人能力开关") from exc
-        if info_resp.status_code != 200 or info_data.get("code") != 0 or not isinstance(info_data.get("bot"), dict):
-            raise Problem("FEISHU_BOT_UNAVAILABLE", "未能获取该应用的机器人信息，请确认已在飞书开放平台开启机器人能力")
+            raise Problem(
+                "FEISHU_BOT_UNAVAILABLE", "读取飞书机器人信息失败，请检查网络与机器人能力开关"
+            ) from exc
+        if (
+            info_resp.status_code != 200
+            or info_data.get("code") != 0
+            or not isinstance(info_data.get("bot"), dict)
+        ):
+            raise Problem(
+                "FEISHU_BOT_UNAVAILABLE", "未能获取该应用的机器人信息，请确认已在飞书开放平台开启机器人能力"
+            )
         bot = info_data["bot"]
         return {
             "app_id": app_id,
@@ -352,7 +364,9 @@ class Feishu:
             "revision": saved["revision"],
         }
 
-    async def list_bot_groups(self, bot_id: str = "lark_cli", identity: str = "bot", cursor: str = "") -> dict:
+    async def list_bot_groups(
+        self, bot_id: str = "lark_cli", identity: str = "bot", cursor: str = ""
+    ) -> dict:
         if not bot_id or bot_id == "lark_cli":
             return await self.groups(identity, cursor)
         if len(cursor) > 4096:
@@ -373,7 +387,9 @@ class Feishu:
             )
             body = resp.json()
         except (httpx.HTTPError, ValueError) as exc:
-            raise Problem("FEISHU_PERMISSION_OR_CONNECTION", "读取该机器人群列表失败，请检查网络或权限") from exc
+            raise Problem(
+                "FEISHU_PERMISSION_OR_CONNECTION", "读取该机器人群列表失败，请检查网络或权限"
+            ) from exc
         if resp.status_code != 200 or body.get("code") != 0:
             raise Problem(
                 "FEISHU_PERMISSION_OR_CONNECTION",
@@ -430,6 +446,75 @@ class Feishu:
                 },
             )
         )
+
+    async def members(self, target_id: str, revision: int | None = None, cursor: str = ""):
+        if len(cursor) > 4096:
+            raise Problem("INVALID_FEISHU_QUERY", "群成员分页参数无效")
+        target = await self.vault.get(target_id, revision, reveal=True)
+        if target["kind"] != "feishu_app":
+            raise Problem("MENTION_TARGET_UNSUPPORTED", "请选择飞书应用机器人通知群以读取成员")
+        cfg = target["config"]
+        params = {"chat_id": cfg["chat_id"], "member_id_type": "open_id", "page_size": 100}
+        if cursor:
+            params["page_token"] = cursor
+        if cfg.get("transport") == "lark_cli":
+            status = await self.status(refresh=True, profile=cfg["cli_profile"])
+            if (
+                status["app_id"] != cfg["app_id"]
+                or not status["bot"]["verified"]
+                or cfg.get("bot_open_id")
+                and status["bot"]["open_id"] != cfg["bot_open_id"]
+            ):
+                raise Problem("FEISHU_IDENTITY_CHANGED", "机器人身份已改变，请重新选择通知群")
+            raw, code = await self.command(
+                ["im", "chat.members", "get", "--as", "bot", "--params", json.dumps(params), "--json"],
+                profile=cfg["cli_profile"],
+            )
+            if code != 0 or raw.get("ok") is False:
+                raise Problem(
+                    "FEISHU_MEMBERS_UNAVAILABLE",
+                    "无法读取群成员，请检查机器人 im:chat.members:read 权限及群成员状态",
+                )
+            data = raw.get("data")
+        else:
+            info = await self.verify_app_bot(cfg["app_id"], cfg["app_secret"])
+            params.pop("chat_id")
+            try:
+                resp = await self.network.request(
+                    "GET",
+                    "https://open.feishu.cn/open-apis/im/v1/chats/"
+                    + quote(cfg["chat_id"], safe="")
+                    + "/members",
+                    headers={"Authorization": "Bearer " + info["token"]},
+                    params=params,
+                )
+                raw = resp.json()
+            except (httpx.HTTPError, ValueError) as exc:
+                raise Problem("FEISHU_MEMBERS_UNAVAILABLE", "读取群成员失败，请稍后刷新") from exc
+            if resp.status_code != 200 or not isinstance(raw, dict) or raw.get("code") != 0:
+                raise Problem(
+                    "FEISHU_MEMBERS_UNAVAILABLE", "飞书拒绝群成员查询，请检查机器人权限及群成员状态"
+                )
+            data = raw.get("data")
+        if not isinstance(data, dict) or not isinstance(data.get("items") or [], list):
+            raise Problem("FEISHU_MEMBERS_FORMAT", "飞书返回的群成员格式无效", 502)
+        rows = data.get("items") or []
+        if any(not isinstance(r, dict) for r in rows):
+            raise Problem("FEISHU_MEMBERS_FORMAT", "飞书返回的群成员格式无效", 502)
+        people = [
+            {"open_id": r["member_id"], "name": str(r.get("name") or r["member_id"])[:200]}
+            for r in rows
+            if re.fullmatch(r"ou_[A-Za-z0-9_-]{1,100}", str(r.get("member_id", "")))
+        ]
+        return {
+            "items": people,
+            "next_cursor": data.get("page_token") if data.get("has_more") else None,
+            "limited": bool(data.get("trigger_security_conf_limit")),
+            "target_id": target_id,
+            "target_revision": target["revision"],
+            "app_id": cfg["app_id"],
+            "chat_name": cfg.get("chat_name"),
+        }
 
     async def start_login(self, owner):
         async with self.login_lock:

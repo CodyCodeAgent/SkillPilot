@@ -287,8 +287,8 @@ export function SystemGuide({
           </div>
 
           <p className="guide-note">
-            <strong>预览 vs 正式运行：</strong>
-            点「预览」会真实运行 Agent 和工具来核对取数结果，但<strong>不会提交业务状态，也不会向飞书群发消息</strong>。注意：预览不会回滚脚本或 CLI 自身的外部写操作，建议只读查询先测。
+            <strong>运行任务与预演规则：</strong>
+            点「运行一次」会执行 Agent 和 Skill，并按已保存的通知配置交付结果。「关注与提醒」中的历史预演只使用已有结果，不重跑任务、不发送消息。
           </p>
         </section>
 
@@ -478,6 +478,18 @@ export function SystemGuide({
             </div>
           </div>
           <div className="guide-faq">
+            <details>
+              <summary>手动任务也能启停吗？停用会停止正在执行的任务吗？</summary>
+              <p>任务列表提供所有任务的启停开关。手动任务启用后仍只按需运行，不会自动创建定时计划。停用会阻止自动触发并取消排队项；已经执行的运行继续进行，需要在运行详情中单独取消。手动运行一次不会恢复自动计划。</p>
+            </details>
+            <details>
+              <summary>旧版 Cody 仍有任务，为什么当前实例看不到？</summary>
+              <p>不同实例使用独立数据目录。可从任务页的「从旧版导入」只读预览旧数据库，选择同名 Skill、执行环境和通知目标。导入任务默认停用，旧库不会被改写；旧版历史作为快照保留，不重新执行或发送通知。启用新计划前请先核对旧计划已经停用。</p>
+            </details>
+            <details>
+              <summary>页面显示连接中断，任务是不是失败了？</summary>
+              <p>连接状态描述浏览器与后台能否同步，不能据此判断任务终态。页面会保留上次数据并标记最后同步时间，恢复连接后重新获取状态；不会自动重跑任务或重发通知。</p>
+            </details>
             <details open>
               <summary>在终端或网页登录了飞书，为什么平台刷新还是看不到身份？</summary>
               <p>

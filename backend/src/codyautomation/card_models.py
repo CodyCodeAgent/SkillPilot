@@ -124,7 +124,6 @@ class CardSpec(CardModel):
         return self
 
 
-
 class TemplateVariable(CardModel):
     name: str = Field(pattern=r"^[A-Za-z_][A-Za-z0-9_]{0,63}$")
     kind: Literal["string", "number", "boolean", "object", "array"] = "string"
@@ -142,6 +141,7 @@ class CardTemplateSpec(CardModel):
     template_version_name: str = Field(min_length=1, max_length=64)
     editor_url: str = Field(default="", max_length=2048)
     variables: list[TemplateVariable] = Field(default_factory=list, max_length=50)
+    mention_var: str | None = Field(default=None, max_length=80, pattern=r"^[A-Za-z_][A-Za-z0-9_]{0,79}$")
 
     @field_validator("template_version_name")
     @classmethod
@@ -156,7 +156,12 @@ class CardTemplateSpec(CardModel):
     def safe_editor_url(cls, value):
         if value:
             parts = urlsplit(value)
-            if parts.scheme not in {"http", "https"} or not parts.hostname or parts.username or parts.password:
+            if (
+                parts.scheme not in {"http", "https"}
+                or not parts.hostname
+                or parts.username
+                or parts.password
+            ):
                 raise ValueError("官方编辑链接需为不含账号密码的 HTTP(S) 地址")
         return value.strip()
 
@@ -164,4 +169,8 @@ class CardTemplateSpec(CardModel):
     def unique_vars(self):
         if len({v.name for v in self.variables}) != len(self.variables):
             raise ValueError("CardKit 模板变量名不能重复")
+        if self.mention_var and any(
+            v.name == self.mention_var and v.kind != "string" for v in self.variables
+        ):
+            raise ValueError("关注提醒变量必须为 string/Markdown 文本")
         return self

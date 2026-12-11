@@ -25,6 +25,8 @@ import ReactMarkdown from "react-markdown";
 import { destinationLabel } from "./FeishuChannel";
 import { CardRefinement } from "./CardRefinement";
 import { CardTemplateStudio } from "./CardTemplateStudio";
+import { TaskReturnLink } from "./taskDrafts";
+import { Modal } from "./ui";
 
 type Obj = Record<string, any>;
 type Request = (
@@ -340,11 +342,13 @@ export function CardDesigner({
   request,
   skills,
   targets,
+  tasks = [],
   onSaved,
 }: {
   request: Request;
   skills: Obj[];
   targets: Obj[];
+  tasks?: Obj[];
   onSaved?: () => void;
 }) {
   const [mode, setMode] = useState<"local" | "template">(() =>
@@ -372,6 +376,12 @@ export function CardDesigner({
   const [jsonError, setJsonError] = useState("");
   const [jsonPending, setJsonPending] = useState(false);
   const [dirty, setDirty] = useState(false);
+  const [comparisonSpec, setComparisonSpec] = useState<Obj | null>(null);
+  const [comparisonBefore, setComparisonBefore] = useState<Obj | null>(null);
+  const [comparisonOpen, setComparisonOpen] = useState(false);
+  const [comparisonBusy, setComparisonBusy] = useState(false);
+  const [comparisonError, setComparisonError] = useState("");
+  const [impactOpen, setImpactOpen] = useState(false);
   const [refineUndo, setRefineUndo] = useState<Obj[]>([]);
   const [testTarget, setTestTarget] = useState("");
   const [testFeedback, setTestFeedback] = useState<Obj | null>(null);
@@ -433,6 +443,7 @@ export function CardDesigner({
     return currentSource ? { source_run_id: currentSource } : {};
   }
   function changeSpec(value: Obj, keepUndo = false) {
+    if (!dirty && spec) setComparisonSpec(spec);
     setTestFeedback(null);
     if (!keepUndo) setRefineUndo([]);
     cancelJSON();
@@ -456,6 +467,7 @@ export function CardDesigner({
       setDesign(value);
       setName(value.name);
       setSpec(value.spec);
+      setComparisonSpec(value.spec);
       setJsonText(JSON.stringify(value.spec, null, 2));
       setSample(JSON.stringify(value.sample_result, null, 2));
       setSource(value.source_run_id || "sample");
@@ -481,6 +493,7 @@ export function CardDesigner({
     setPreview(null);
     setDesign(null);
     setSpec(null);
+    setComparisonSpec(null);
     setTab("outline");
     setConfirmTest(false);
     try {
@@ -505,6 +518,7 @@ export function CardDesigner({
       });
       if (token !== loading.current) return;
       setSpec(generated.spec);
+      setComparisonSpec(generated.spec);
       setJsonText(JSON.stringify(generated.spec, null, 2));
       setPreview(generated);
       setName(
@@ -636,6 +650,7 @@ export function CardDesigner({
       setAsDefault(!!value.is_default);
       setDirty(false);
       setNoticeKind("success");
+      setComparisonSpec(spec);
       setNotice(
         copy
           ? `已另存为 ${value.name}，未更改 Skill 默认样式。`
@@ -731,6 +746,9 @@ export function CardDesigner({
   const sourceCreated =
     preview?.source?.created_at ?? selectedSource?.created_at;
   const sourceDate = sourceCreated ? new Date(sourceCreated) : null;
+  const sourceAgeDays = sourceDate && Number.isFinite(sourceDate.getTime()) ? Math.floor((Date.now() - sourceDate.getTime()) / 86400000) : 0;
+  const autoTasks = tasks.filter(t => t.definition.skill_name === skillName && t.definition.actions.some((a: Obj) => a.target_id && (a.card_mode || "auto") === "auto"));
+  const fixedTasks = tasks.filter(t => t.definition.skill_name === skillName && t.definition.actions.some((a: Obj) => a.card_mode === "design" && a.card_design_ref?.id === design?.id));
   if (mode === "template") {
     return (
       <CardTemplateStudio
@@ -746,6 +764,7 @@ export function CardDesigner({
   }
   return (
     <div className="card-designer">
+      <TaskReturnLink dirty={dirty} />
       <header className="card-designer-toolbar studio-heading">
         <div className="studio-heading-main">
           <div className="studio-heading-title">
@@ -1374,6 +1393,7 @@ export function CardDesigner({
                   <Loader2 size={14} className="spin" />
                 )}
               </div>
+              <button disabled={!comparisonSpec || !spec || !!busy || updating || canonicalSpec(comparisonSpec) === canonicalSpec(spec)} onClick={async () => { setComparisonOpen(true); setComparisonBusy(true); setComparisonError(""); setComparisonBefore(null); try { setComparisonBefore(await request("/cards/preview", "POST", { skill_name: skillName, spec: comparisonSpec, ...sourcePayload() })); } catch (e: any) { setComparisonError(e.message); } finally { setComparisonBusy(false); } }}>对比调整</button>
               <button
                 disabled={
                   !preview || updating || jsonPending || !!jsonError || !!error
@@ -1403,6 +1423,7 @@ export function CardDesigner({
                 · {String(preview.source.run_id).slice(-8)}
               </p>
             )}
+            {preview?.source?.kind === "run" && sourceAgeDays >= 1 && <p className="historical-data-note">历史结果 · {sourceAgeDays} 天前。仅用于设计预览，未重新取数。</p>}
             <div className="card-preview-scroll" ref={previewScroll} onScroll={syncPreviewPosition} tabIndex={0} aria-label="完整卡片，可上下滚动">
               {preview?.view ? (
                 <div className="studio-preview-paper" style={{ zoom: zoom / 100 }}><CardPreview view={preview.view} /></div>
@@ -1560,6 +1581,7 @@ export function CardDesigner({
                   return;
                 }
                 setRefineUndo((previous) => [...previous.slice(-9), spec]);
+                setComparisonSpec(spec);
                 changeSpec(value.spec, true);
                 setPreview(value);
                 setNoticeKind("success");
@@ -1570,7 +1592,9 @@ export function CardDesigner({
           </aside>
         </div>
       )}
-      <footer className="studio-statusbar"><span className={dirty ? "card-unsaved" : "card-saved"}><i />{dirty ? "有未保存的调整" : "当前样式已保存"}</span><span>{busy === "refine" ? "正在调用设计引擎" : "设计预览不会重新执行业务任务"}</span><span>{spec?.metrics.length || 0} 个指标 · {spec?.blocks.length || 0} 个内容区块</span></footer>
+      <footer className="studio-statusbar"><span className={dirty ? "card-unsaved" : "card-saved"}><i />{dirty ? "有未保存的调整" : "当前样式已保存"}</span><button className="text-button" onClick={() => setImpactOpen(true)}>保存影响范围 · {autoTasks.length + fixedTasks.length} 个任务</button><span>{spec?.metrics.length || 0} 个指标 · {spec?.blocks.length || 0} 个内容区块</span></footer>
+      {comparisonOpen && <Modal title="卡片调整前后对比" wide onClose={() => setComparisonOpen(false)} footer={<button onClick={() => setComparisonOpen(false)}>返回继续调整</button>}><p className="muted">两侧使用同一份预览数据，仅对比样式；不执行任务，不发送通知。</p>{comparisonError && <p className="form-error">{comparisonError}</p>}{comparisonBusy ? <p><Loader2 size={15} className="spin" />正在渲染调整前样式</p> : <div className="card-comparison"><section><h3>调整前</h3>{comparisonBefore?.view && <CardPreview view={comparisonBefore.view} />}</section><section><h3>当前预览 · 尚未保存</h3>{preview?.view && <CardPreview view={preview.view} />}</section></div>}</Modal>}
+      {impactOpen && <Modal title="保存样式后的影响范围" onClose={() => setImpactOpen(false)} footer={<button onClick={() => setImpactOpen(false)}>知道了</button>}><p>{asDefault ? "当前勾选了设为 Skill 默认样式。以下采用自动卡片的通知任务，会在后续新运行中使用保存后的默认样式：" : "当前未设为默认。保存会创建新修订；以下自动通知任务仍沿用其 Skill 默认样式："}</p>{autoTasks.length ? autoTasks.map(t => <p key={t.id}>{t.definition.name}<small>{t.enabled ? "已启用" : "已停用"}</small></p>) : <p className="muted">没有采用自动通知卡片的任务。</p>}<h3>固定样式修订的任务（{fixedTasks.length}）</h3>{fixedTasks.map(t => <p key={t.id}>{t.definition.name}</p>)}<p>固定修订不会自动升级，需要编辑任务后显式选择新版。已有运行和已经生成的通知保持原快照，不重新发送。</p></Modal>}
     </div>
   );
 }

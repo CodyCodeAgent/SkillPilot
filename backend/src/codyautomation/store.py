@@ -73,6 +73,7 @@ CREATE TABLE IF NOT EXISTS outbox(
 CREATE TABLE IF NOT EXISTS delivery_attempts(
  id INTEGER PRIMARY KEY AUTOINCREMENT,delivery_id TEXT NOT NULL REFERENCES outbox(id),
  attempt INTEGER NOT NULL,status TEXT NOT NULL,receipt TEXT,error TEXT,created_at INTEGER NOT NULL);
+CREATE INDEX IF NOT EXISTS watch_delivery_receipt_time ON delivery_attempts(delivery_id,status,created_at);
 CREATE TABLE IF NOT EXISTS event_consumptions(
  automation_id TEXT NOT NULL,state_epoch INTEGER NOT NULL,action_id TEXT NOT NULL,target_id TEXT NOT NULL,
  event_id TEXT NOT NULL,delivery_id TEXT NOT NULL REFERENCES outbox(id),
@@ -103,10 +104,24 @@ CREATE TABLE IF NOT EXISTS card_refinements(
 CREATE TABLE IF NOT EXISTS audit_events(
  id INTEGER PRIMARY KEY AUTOINCREMENT,operation TEXT NOT NULL,object_id TEXT NOT NULL,payload TEXT NOT NULL,
  created_at INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS legacy_imports(
+ task_id TEXT PRIMARY KEY REFERENCES automations(id),source_key TEXT NOT NULL UNIQUE,
+ source_path TEXT NOT NULL,legacy_id TEXT NOT NULL,history_json TEXT NOT NULL,
+ history_count INTEGER NOT NULL,imported_at INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS watch_cooldowns(
+ automation_id TEXT NOT NULL,action_id TEXT NOT NULL,rule_id TEXT NOT NULL,dedup_key TEXT NOT NULL,
+ last_notified_at INTEGER NOT NULL,last_run_id TEXT NOT NULL,
+ PRIMARY KEY(automation_id,action_id,rule_id,dedup_key));
+CREATE TABLE IF NOT EXISTS watch_rule_drafts(
+ id TEXT PRIMARY KEY,skill_name TEXT NOT NULL,source_run_id TEXT,request_key TEXT UNIQUE NOT NULL,
+ request_digest TEXT NOT NULL,request_json TEXT NOT NULL,provider TEXT NOT NULL,status TEXT NOT NULL,
+ progress TEXT,result_json TEXT,error TEXT,pid INTEGER,pid_start INTEGER,
+ created_at INTEGER NOT NULL,started_at INTEGER,finished_at INTEGER);
 CREATE INDEX IF NOT EXISTS automation_due ON automations(enabled,next_due_ms);
 CREATE INDEX IF NOT EXISTS run_queue ON runs(status,created_at);
 CREATE INDEX IF NOT EXISTS run_history ON runs(automation_id,created_at);
 CREATE INDEX IF NOT EXISTS outbox_due ON outbox(status,next_due_ms);
+CREATE INDEX IF NOT EXISTS outbox_run ON outbox(run_id);
 """
 
 

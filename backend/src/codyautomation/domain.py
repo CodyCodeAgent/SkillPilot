@@ -7,7 +7,17 @@ from typing import Any, Literal
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from croniter import croniter
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    StrictBool,
+    StrictFloat,
+    StrictInt,
+    StrictStr,
+    field_validator,
+    model_validator,
+)
 
 from .card_models import CardSpec
 
@@ -93,6 +103,115 @@ class Trigger(Model):
         return self
 
 
+class Watcher(Model):
+    open_id: str = Field(pattern=r"^ou_[A-Za-z0-9_-]{1,100}$")
+    name: str = Field(min_length=1, max_length=200)
+    app_id: str | None = Field(default=None, max_length=120)
+
+
+ConditionOp = Literal[
+    "eq",
+    "ne",
+    "gt",
+    "gte",
+    "lt",
+    "lte",
+    "contains",
+    "exists",
+    "not_exists",
+    "increased",
+    "decreased",
+    "changed",
+    "new_items",
+]
+DELTA_OPS = {"increased", "decreased", "changed", "new_items"}
+
+
+class StructuredCondition(Model):
+    path: str = Field(max_length=300, pattern=r"^data(?:\.[\w-]+){1,12}$")
+    op: ConditionOp = "gt"
+    value: StrictBool | StrictInt | StrictFloat | StrictStr | None = 0
+
+    @model_validator(mode="after")
+    def bounded(self):
+        if isinstance(self.value, str) and len(self.value) > 2000:
+            raise ValueError("条件值不得超过 2000 字符")
+        if self.op in {"gt", "gte", "lt", "lte"} and type(self.value) not in {int, float}:
+            raise ValueError("大小比较需要数值")
+        if self.op in DELTA_OPS:
+            self.value = None
+        return self
+
+
+class WatchRule(Model):
+    id: str = Field(pattern=r"^[a-z][a-z0-9_-]{0,63}$")
+    name: str = Field(min_length=1, max_length=80)
+    enabled: bool = True
+    kind: Literal["run_status", "structured", "skill_event", "semantic"] = "structured"
+    nl_prompt: str = Field(default="", max_length=2000)
+    explanation: str = Field(default="", max_length=1000)
+    run_statuses: list[Literal["failed", "timeout", "cancelled"]] = Field(
+        default_factory=lambda: ["failed", "timeout"], max_length=3
+    )
+    match: Literal["all", "any"] = "all"
+    conditions: list[StructuredCondition] = Field(default_factory=list, max_length=8)
+    event_types: list[str] = Field(default_factory=list, max_length=20)
+    semantic_criteria: str = Field(default="", max_length=2000)
+    watcher_mode: Literal["inherit", "override"] = "inherit"
+    watchers: list[Watcher] = Field(default_factory=list, max_length=20)
+    dedup_key_path: str | None = Field(default=None, max_length=300, pattern=r"^data(?:\.[\w-]+){1,12}$")
+    cooldown_minutes: int = Field(default=60, ge=0, le=10080)
+
+    @model_validator(mode="after")
+    def validate_kind_fields(self):
+        if self.kind == "run_status" and not self.run_statuses:
+            raise ValueError("运行异常规则至少选择一个运行状态")
+        if self.kind == "structured" and not self.conditions:
+            raise ValueError("结构化规则至少配置一条判断条件")
+        if self.kind == "skill_event" and (
+            not self.event_types or any(not t.strip() or len(t) > 200 for t in self.event_types)
+        ):
+            raise ValueError("Skill 事件规则至少指定一种有效事件类型")
+        if self.kind == "semantic" and not (self.semantic_criteria.strip() or self.nl_prompt.strip()):
+            raise ValueError("语义理解规则需填写白话判定描述")
+        if self.watcher_mode == "override" and not self.watchers:
+            raise ValueError("单独指定关注人时至少选择一位成员")
+        return self
+
+
+class WatchPolicy(Model):
+    on_uncertain: Literal["record_only", "mention_watchers"] = "record_only"
+    default_cooldown_minutes: int = Field(default=60, ge=0, le=10080)
+
+
+class MentionPerson(Model):
+    open_id: str = Field(pattern=r"^ou_[A-Za-z0-9_-]{1,100}$")
+    name: str = Field(min_length=1, max_length=200)
+
+
+class MentionCondition(Model):
+    path: str = Field(max_length=300, pattern=r"^data(?:\.[\w-]+){1,12}$")
+    op: Literal["eq", "ne", "gt", "gte", "lt", "lte", "contains", "exists", "not_exists"] = "gt"
+    value: StrictBool | StrictInt | StrictFloat | StrictStr | None = 0
+
+    @model_validator(mode="after")
+    def bounded(self):
+        if isinstance(self.value, str) and len(self.value) > 2000:
+            raise ValueError("条件值不得超过 2000 字符")
+        if self.op in {"gt", "gte", "lt", "lte"} and type(self.value) not in {int, float}:
+            raise ValueError("大小比较需要数值")
+        return self
+
+
+class MentionRule(Model):
+    id: str = Field(pattern=r"^[a-z][a-z0-9_-]{0,63}$")
+    name: str = Field(min_length=1, max_length=80)
+    enabled: bool = True
+    match: Literal["all", "any"] = "all"
+    conditions: list[MentionCondition] = Field(min_length=1, max_length=8)
+    people: list[MentionPerson] = Field(min_length=1, max_length=20)
+
+
 class Action(Model):
     id: str = Field(pattern=r"^[a-z][a-z0-9_-]{0,63}$")
     kind: Literal["artifact", "feishu_app", "feishu_webhook", "http"]
@@ -104,9 +223,60 @@ class Action(Model):
     card_mode: Literal["auto", "design", "template", "text"] = "auto"
     card_design_ref: Ref | None = None
     card_template_ref: Ref | None = None
+    mention_rules: list[MentionRule] = Field(default_factory=list, max_length=8)
+    delivery_mode: Literal["always_mention_on_hit", "only_on_hit"] = "always_mention_on_hit"
+    watchers: list[Watcher] = Field(default_factory=list, max_length=20)
+    watch_rules: list[WatchRule] = Field(default_factory=list, max_length=12)
+    watch_policy: WatchPolicy = Field(default_factory=WatchPolicy)
+
+    @model_validator(mode="before")
+    @classmethod
+    def migrate_mentions(cls, raw):
+        if not isinstance(raw, dict) or not raw.get("mention_rules") or raw.get("watch_rules"):
+            return raw
+        value = dict(raw)
+        rules, people = [], {}
+        for original in raw["mention_rules"]:
+            item = MentionRule.model_validate(original).model_dump()
+            rules.append(
+                {
+                    "id": item["id"],
+                    "name": item["name"],
+                    "enabled": item["enabled"],
+                    "kind": "structured",
+                    "match": item["match"],
+                    "conditions": item["conditions"],
+                    "watcher_mode": "override",
+                    "watchers": item["people"],
+                    "cooldown_minutes": 0,
+                    "explanation": "由旧版条件提醒转换，保留原关注人和每次命中提醒行为",
+                }
+            )
+            people.update({p["open_id"]: p for p in item["people"]})
+        value["watch_rules"], value["watchers"] = rules, list(people.values())
+        return value
 
     @model_validator(mode="after")
     def target(self):
+        if self.watch_rules:
+            if self.kind != "feishu_app":
+                raise ValueError("关注与提醒仅支持飞书应用通知目标")
+            if len({r.id for r in self.watch_rules}) != len(self.watch_rules):
+                raise ValueError("关注规则 ID 需要唯一")
+            if any(r.enabled and r.watcher_mode == "inherit" for r in self.watch_rules) and not self.watchers:
+                raise ValueError("请先选择任务默认关注人")
+            people = [*self.watchers, *(p for r in self.watch_rules for p in r.watchers)]
+            if len({p.open_id for p in people}) > 20:
+                raise ValueError("同一通知最多选择 20 位关注人")
+        if self.mention_rules:
+            if self.kind != "feishu_app":
+                raise ValueError("条件 @ 需使用可读取群成员的飞书应用通知目标")
+            if self.card_mode == "template":
+                raise ValueError("条件 @ 请使用自动卡片、自定义样式或文本卡片；官方模板需单独配置提及变量")
+            if len({r.id for r in self.mention_rules}) != len(self.mention_rules):
+                raise ValueError("提醒规则 ID 需要唯一")
+            if len({p.open_id for r in self.mention_rules for p in r.people}) > 20:
+                raise ValueError("同一通知最多选择 20 位关注人")
         if self.kind != "artifact" and not self.target_id:
             raise ValueError("外部动作需要选择发送目标")
         if self.card_mode == "design" and not self.card_design_ref:

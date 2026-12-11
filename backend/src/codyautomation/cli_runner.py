@@ -78,7 +78,16 @@ async def execute(envelope):
             "output_schema": output_schema(),
             "output_contract": "仅设计卡片，不调用工具或读取文件。完整 CardSpec 放在 presentation_json，body 简述修改；data_json={}，state_json=null，events=[]，warnings=[]。",
         }
+    if envelope.get("purpose") in {"watch_compile", "watch_semantic"}:
+        prompt = {
+            "instructions": envelope["instructions"],
+            "watch_request": context["watch_request"],
+            "output_schema": output_schema(),
+            "output_contract": "仅基于提供的资料输出 JSON；判断或规则候选放在 data_json，presentation_json=null，state_json=null，events=[]。没有工具权限，禁止读文件、运行命令、MCP、联网或发送消息。",
+            "tool_policy": {"allowed_tools": [], "mcp_servers": [], "max_tool_calls": 0},
+        }
     args = [executable]
+    tool_free = envelope.get("purpose") in {"watch_compile", "watch_semantic"}
     if backend == "gemini":
         # Plan restricts reads. auto_edit permits edits, but does not auto-approve shell/MCP.
         args += [
@@ -89,6 +98,10 @@ async def execute(envelope):
             "--prompt",
             "按标准输入中的 SkillPilot 任务执行，返回指定 JSON 结果。",
         ]
+        if tool_free:
+            from .watch_cli_policy import gemini_policy
+
+            args += gemini_policy(Path.cwd())
     payload = envelope if backend == "custom" else prompt
     process = await asyncio.create_subprocess_exec(
         *args,
@@ -133,6 +146,8 @@ async def execute(envelope):
                 if len(text.encode()) > 256 * 1024:
                     raise Problem("OUTPUT_TOO_LARGE", "Agent 报告超过大小上限")
             elif kind == "tool_use":
+                if tool_free:
+                    raise Problem("WATCH_TOOLS_FORBIDDEN", "关注判断发现工具调用，已终止本次模型请求")
                 if len(tools) >= 100:
                     raise Problem("TOOL_LIMIT", "Agent 工具记录超过上限")
                 tools[value.get("tool_id")] = value

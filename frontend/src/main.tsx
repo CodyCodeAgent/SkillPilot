@@ -40,10 +40,25 @@ import { WorkspaceSidebar } from "./WorkspaceSidebar";
 import { SkillLibrary, SkillEditor, LocalSkillImportModal } from "./SkillLibrary";
 import "./workspace.css";
 import "./studio.css";
+import { ConfigurationCheck, SkillVersionNotice, TaskList } from "./TaskWorkbench";
+import { RunHistory } from "./RunHistory";
+import { LegacyImport } from "./LegacyImport";
+import { Modal } from "./ui";
+import { TaskEditor } from "./TaskEditor";
+import { readTaskDraft } from "./taskDrafts";
+const WatchRunDetail = React.lazy(() => import("./WatchRunDetail").then(module => ({ default: module.WatchRunDetail })));
+import "./watch.css";
+import "./workbench.css";
 
 type Obj = Record<string, any>;
 let csrf = "";
-async function api(path: string, method = "GET", body?: any, extra: Obj = {}) {
+async function api(path: string, method = "GET", body?: any, extra: Obj = {}, signal?: AbortSignal) {
+  const controller = new AbortController();
+  const abort = () => controller.abort();
+  signal?.addEventListener("abort", abort, { once: true });
+  if (signal?.aborted) controller.abort();
+  const timer = setTimeout(abort, method === "GET" ? 15000 : 60000);
+  try {
   const r = await fetch("/api/v1" + path, {
     method,
     credentials: "same-origin",
@@ -53,10 +68,20 @@ async function api(path: string, method = "GET", body?: any, extra: Obj = {}) {
       ...extra,
     },
     body: body === undefined ? undefined : JSON.stringify(body),
+    signal: controller.signal,
   });
-  const data = await r.json();
-  if (!r.ok) throw new Error(data.error?.message || "请求失败，请稍后重试");
+  const data = await r.json().catch(() => { throw new Error("工作台返回了无效响应，请稍后重试"); });
+  if (!r.ok) throw Object.assign(new Error(data.error?.message || "请求失败，请稍后重试"), { code: data.error?.code, status: r.status });
   return data;
+  } catch (e: any) {
+    if (signal?.aborted) throw e;
+    if (e.name === "AbortError") throw new Error("工作台请求超时，当前显示的数据可能已过期");
+    if (e instanceof TypeError) throw new Error("无法连接工作台，请检查网络或服务");
+    throw e;
+  } finally {
+    clearTimeout(timer);
+    signal?.removeEventListener("abort", abort);
+  }
 }
 const labels: Obj = {
   queued: "排队中",
@@ -184,75 +209,18 @@ function Empty({ icon: Icon = Bot, title, children, action }: any) {
     </div>
   );
 }
-function Modal({ title, children, onClose, wide = false, footer }: any) {
-  const root = useRef<HTMLElement>(null);
-  const close = useRef(onClose);
-  close.current = onClose;
-  useEffect(() => {
-    const previous = document.activeElement as HTMLElement;
-    const overflow = document.body.style.overflow;
-    document.body.style.overflow = "hidden";
-    const f = (e: KeyboardEvent) => {
-      if (e.key === "Escape") close.current();
-      if (e.key === "Tab" && root.current) {
-        const nodes = Array.from(
-          root.current.querySelectorAll<HTMLElement>(
-            "button:not(:disabled),input:not(:disabled),select,textarea,a[href],summary",
-          ),
-        ).filter((x) => x.offsetParent !== null);
-        const first = nodes[0],
-          last = nodes[nodes.length - 1];
-        if (e.shiftKey && document.activeElement === first) {
-          e.preventDefault();
-          last?.focus();
-        } else if (!e.shiftKey && document.activeElement === last) {
-          e.preventDefault();
-          first?.focus();
-        }
-      }
-    };
-    document.addEventListener("keydown", f);
-    if (!root.current?.contains(document.activeElement))
-      root.current?.querySelector<HTMLElement>("input,button")?.focus();
-    return () => {
-      document.removeEventListener("keydown", f);
-      document.body.style.overflow = overflow;
-      previous?.focus();
-    };
-  }, []);
-  return (
-    <div
-      className="overlay"
-      onMouseDown={(e) => {
-        if (e.target === e.currentTarget) onClose();
-      }}
-    >
-      <section
-        ref={root}
-        className={"modal " + (wide ? "wide" : "")}
-        role="dialog"
-        aria-modal="true"
-        aria-label={title}
-      >
-        <header>
-          <h2>{title}</h2>
-          <button className="icon-button" aria-label="关闭" onClick={onClose}>
-            <X size={20} />
-          </button>
-        </header>
-        <div className="modal-body">{children}</div>
-        {footer && <footer>{footer}</footer>}
-      </section>
-    </div>
-  );
-}
 
 function App() {
   const [auth, setAuth] = useState<"loading" | "login" | "password" | "ready">(
     "loading",
   );
   const [page, setPage] = useState(pageFromHash);
+  const [route, setRoute] = useState(window.location.hash);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(() => pageFromHash() === "cards");
+  useEffect(() => {
+    document.documentElement.style.setProperty("--watch-sidebar-width", sidebarCollapsed ? "64px" : "224px");
+    return () => { document.documentElement.style.removeProperty("--watch-sidebar-width"); };
+  }, [sidebarCollapsed]);
   const [username, setUsername] = useState("");
   const [skills, setSkills] = useState<Obj[]>([]);
   const [tasks, setTasks] = useState<Obj[]>([]);
@@ -264,7 +232,9 @@ function App() {
   const [settings, setSettings] = useState<Obj>({});
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
-  const [taskEditor, setTaskEditor] = useState<Obj | null>(null);
+  const [taskEditor, setTaskEditor] = useState<Obj | null>(() => readTaskDraft(new URLSearchParams(window.location.hash.split("?")[1] || "").get("task_draft")));
+  const editorExit = useRef<((destination: string) => void) | null>(null);
+  const [watchPreviewSeed, setWatchPreviewSeed] = useState("");
   const [skillEditor, setSkillEditor] = useState<Obj | null>(null);
   const [localImportOpen, setLocalImportOpen] = useState(false);
   const [connectionEditor, setConnectionEditor] = useState<Obj | null>(null);
@@ -273,8 +243,14 @@ function App() {
   );
   const [confirmRun, setConfirmRun] = useState<Obj | null>(null);
   const [retry, setRetry] = useState<Obj | null>(null);
+  const [confirmToggle, setConfirmToggle] = useState<Obj | null>(null);
+  const [legacyImportOpen, setLegacyImportOpen] = useState(false);
+  const [connectionState, setConnectionState] = useState("checking");
+  const [lastSyncedAt, setLastSyncedAt] = useState<number | null>(null);
+  const [syncError, setSyncError] = useState("");
+  const [taskSnapshotFresh, setTaskSnapshotFresh] = useState(false);
+  const loadGeneration = useRef(0);
   const [busy, setBusy] = useState(false);
-  const [filter, setFilter] = useState("");
   function newDraft() {
     const engine = connections.find((c) => c.kind === "engine");
     const draft = blankTask(
@@ -291,44 +267,52 @@ function App() {
       value,
     ]);
   }
-  function navigate(value: string) {
+  function navigate(value: string, skipEditorGuard = false) {
+    if (taskEditor && !skipEditorGuard && editorExit.current) { editorExit.current(value); return; }
     const next = value.split("?")[0];
     setPage(next);
     setSidebarCollapsed(next === "cards");
     setError("");
     window.location.hash = value;
+    setRoute("#" + value);
+    const run = new URLSearchParams(value.split("?")[1] || "").get("run");
+    setSelectedRun(next === "runs" && run && /^run_[a-f0-9]{32}$/.test(run) ? run : null);
     window.scrollTo({ top: 0, behavior: "auto" });
   }
   useEffect(() => {
     const update = () => {
       const next = pageFromHash();
       setPage(next);
+      setRoute(window.location.hash);
+      const draft = readTaskDraft(new URLSearchParams(window.location.hash.split("?")[1] || "").get("task_draft"));
+      if (next === "tasks" && draft) setTaskEditor(draft);
       setSidebarCollapsed(next === "cards");
       const run = runFromHash();
-      if (run) setSelectedRun(run);
+      setSelectedRun(run);
     };
     window.addEventListener("hashchange", update);
     return () => window.removeEventListener("hashchange", update);
   }, []);
-  async function load() {
-    const [s, t, c, r, d, meta, cards, tplRes] = await Promise.all([
-      api("/skills"),
-      api("/automations"),
-      api("/connections"),
-      api("/runs"),
-      api("/deliveries"),
-      api("/settings"),
-      api("/cards/designs"),
-      api("/card-templates"),
-    ]);
-    setSkills(s.items);
-    setTasks(t.items);
-    setConnections(c.items);
-    setRuns(r.items);
-    setDeliveries(d.items);
-    setSettings(meta);
-    setCardDesigns(cards.items);
-    setCardTemplates(tplRes.items || []);
+  async function load(signal?: AbortSignal, includeStyles = true) {
+    const generation = ++loadGeneration.current;
+    const jobs: Array<[string, (v: Obj) => void]> = [
+      ["/skills", v => setSkills(v.items)], ["/automations", v => setTasks(v.items)],
+      ["/connections", v => setConnections(v.items)], ["/settings", v => setSettings(v)],
+    ];
+    if (page === "system") jobs.push(["/runs", v => setRuns(v.items)]);
+    if (page === "targets") jobs.push(["/deliveries", v => setDeliveries(v.items)]);
+    if (includeStyles && ["tasks", "cards", "system"].includes(page)) jobs.push(
+      ["/cards/designs", v => setCardDesigns(v.items)], ["/card-templates", v => setCardTemplates(v.items || [])]);
+    const values = await Promise.allSettled(jobs.map(([url]) => api(url, "GET", undefined, {}, signal)));
+    if (signal?.aborted || generation !== loadGeneration.current) return;
+    const failed: string[] = [];
+    values.forEach((result, i) => { if (jobs[i][0] === "/automations") setTaskSnapshotFresh(result.status === "fulfilled"); if (result.status === "fulfilled") jobs[i][1](result.value); else failed.push(result.reason?.message || "读取失败"); });
+    if (failed.length) {
+      setConnectionState(failed.length === jobs.length ? "offline" : "degraded");
+      setSyncError(failed[0]);
+    } else {
+      setConnectionState("online"); setLastSyncedAt(Date.now()); setSyncError("");
+    }
   }
   useEffect(() => {
     api("/auth/session")
@@ -341,10 +325,23 @@ function App() {
   }, []);
   useEffect(() => {
     if (auth !== "ready") return;
-    load().catch((e) => setError(e.message));
-    const id = setInterval(() => load().catch(() => { }), 4000);
-    return () => clearInterval(id);
-  }, [auth]);
+    const controller = new AbortController();
+    let loading = false;
+    const refresh = async () => {
+      if (document.hidden || loading) return;
+      loading = true;
+      try { await load(controller.signal, false); } finally { loading = false; }
+    };
+    loading = true;
+    load(controller.signal).finally(() => { loading = false; });
+    const offline = () => { setConnectionState("offline"); setSyncError("浏览器网络已断开"); };
+    const id = setInterval(refresh, 6000);
+    window.addEventListener("offline", offline);
+    window.addEventListener("online", refresh);
+    document.addEventListener("visibilitychange", refresh);
+    return () => { controller.abort(); clearInterval(id); window.removeEventListener("offline", offline); window.removeEventListener("online", refresh); document.removeEventListener("visibilitychange", refresh); };
+  }, [auth, page]);
+  useEffect(() => { setError(""); }, [taskEditor]);
   useEffect(() => {
     if (notice) {
       const id = setTimeout(() => setNotice(""), 4500);
@@ -366,13 +363,13 @@ function App() {
       setBusy(false);
     }
   }
-  async function run(task: Obj, mode = "preview") {
+  async function run(task: Obj) {
     try {
       const v = await act(() =>
         api(
           "/automations/" + task.id + "/runs",
           "POST",
-          { mode, event: {} },
+          { mode: "execute", event: {} },
           {
             "Idempotency-Key":
               "browser-" +
@@ -382,7 +379,7 @@ function App() {
           },
         ),
       );
-      setSelectedRun(v.run_id);
+      openRun(v.run_id, task.id);
       setConfirmRun(null);
     } catch { }
   }
@@ -390,14 +387,31 @@ function App() {
     try {
       await act(
         () =>
-          api("/automations/" + task.id, "PUT", {
-            ...task.definition,
+          api("/automations/" + task.id + "/enabled", "PATCH", {
             enabled: !task.enabled,
             expected_revision: task.current_revision,
           }),
         task.enabled ? "任务已停用" : "任务已启用",
       );
-    } catch { }
+      setConfirmToggle(null);
+    } catch (e: any) {
+      if (e.code === "REVISION_CONFLICT") {
+        await load(); setConfirmToggle(null);
+        setNotice("任务已被更新，已刷新。请重新确认启停。");
+      }
+    }
+  }
+  function openRun(id: string, taskId?: string) {
+    const params = new URLSearchParams(page === "runs" ? window.location.hash.split("?")[1] || "" : "");
+    params.delete("source");
+    if (taskId) params.set("task", taskId);
+    params.set("run", id);
+    navigate("runs?" + params.toString());
+  }
+  function closeRun() {
+    const params = new URLSearchParams(window.location.hash.split("?")[1] || "");
+    params.delete("run");
+    navigate("runs" + (params.toString() ? "?" + params : ""));
   }
   const taskById = Object.fromEntries(tasks.map((t) => [t.id, t]));
   const skillByName = Object.fromEntries(skills.map((s) => [s.name, s]));
@@ -432,28 +446,64 @@ function App() {
     system: ["系统说明", "了解核心配置、运行原理和当前支持范围。"],
   };
   return (
-    <div className={`app-shell page-${page}`}>
+    <div className={`app-shell page-${page}`} style={{ "--watch-sidebar-width": sidebarCollapsed ? "64px" : "224px" } as React.CSSProperties}>
       <WorkspaceSidebar page={page} username={username} settings={settings}
+        connectionState={connectionState} lastSyncedAt={lastSyncedAt}
         collapsed={sidebarCollapsed}
         onToggleCollapse={() => setSidebarCollapsed((c) => !c)}
         onNavigate={navigate} onLogout={() => api("/auth/logout", "POST").then(() => {
           csrf = ""; setAuth("login");
         }).catch((e) => setError(e.message))} />
-      <main className={`workspace-main page-${page}`}>
+      <main className={`workspace-main page-${page}${taskEditor ? " task-editing" : ""}`}>
+      {taskEditor && (
+        <TaskEditor
+          registerExit={editorExit} request={api} saveError={error} defaultWorkspace={settings.default_workspace} watchPreviewSeed={watchPreviewSeed}
+          value={taskEditor}
+          skills={skills}
+          connections={connections}
+          cardDesigns={cardDesigns}
+          cardTemplates={cardTemplates}
+          codex={settings.codex}
+          onTargetCreated={targetCreated}
+          saving={busy}
+          onClose={(destination = "tasks") => { setTaskEditor(null); setWatchPreviewSeed(""); setError(""); navigate(destination, true); }}
+          onSave={async (v: any) => {
+            const path =
+              "/automations" + (taskEditor.id ? "/" + taskEditor.id : "");
+            try {
+              await act(
+                () =>
+                  api(path, taskEditor.id ? "PUT" : "POST", {
+                    ...v,
+                    ...(taskEditor.id
+                      ? { expected_revision: taskEditor.current_revision }
+                      : {}),
+                  }),
+                "任务已保存",
+              );
+              setTaskEditor(null);
+              navigate("tasks", true);
+              return true;
+            } catch { return false; }
+          }}
+        />
+      )}
+      <div className="workspace-page-content" hidden={!!taskEditor}>
         {page !== "cards" && <header className="page-head">
           <div>
             <h1>{headings[page][0]}</h1>
-            <p>{headings[page][1]}</p>
+            {!["tasks", "runs"].includes(page) && <p>{headings[page][1]}</p>}
           </div>
           <div className="head-actions">
-            <button
+            {page !== "runs" && <button
               className="icon-button"
               title="刷新"
               aria-label="刷新"
               onClick={() => load().catch((e) => setError(e.message))}
             >
               <RefreshCw size={18} />
-            </button>
+            </button>}
+            {page === "tasks" && <button onClick={() => setLegacyImportOpen(true)}><FolderOpen size={15} />从旧版导入</button>}
             {page === "tasks" && (
               <Button
                 className="primary"
@@ -481,6 +531,11 @@ function App() {
             )}
           </div>
         </header>}
+        {connectionState !== "online" && <div className={"connection-banner " + connectionState} role="status">
+          <span><strong>{connectionState === "checking" ? "正在连接工作台" : connectionState === "offline" ? "连接中断，数据已停止同步" : "部分数据未能同步"}</strong><small>{syncError}{lastSyncedAt ? ` · 最后完整同步 ${date(lastSyncedAt)}` : ""}</small></span>
+          <button onClick={() => load()}>重新连接</button>
+        </div>}
+
         {error && (
           <div className="banner error" role="alert">
             {error}
@@ -512,194 +567,21 @@ function App() {
             request={api}
             skills={skills}
             targets={connections}
+            tasks={tasks}
             onSaved={() => load().catch((e) => setError(e.message))}
           />
         )}
-        {page === "tasks" && (
-          <>
-            {!connections.some((c) => ["model", "engine"].includes(c.kind)) &&
-              !settings.codex?.logged_in && (
-                <div className="setup-strip">
-                  <Bot size={24} />
-                  <div>
-                    <strong>先选择运行引擎，或连接模型 API</strong>
-                    <p>
-                      Codex、Gemini、Trae 可以复用各自 CLI 登录，也可填写 API
-                      Key；先配置引擎与工作区，再选择 Skill。
-                    </p>
-                  </div>
-                  <Button onClick={() => navigate("settings")}>
-                    开始配置
-                    <ArrowRight size={16} />
-                  </Button>
-                </div>
-              )}
-            <div className="section-bar">
-              <div className="tabs">
-                <button className="selected" onClick={() => setFilter("")}>
-                  全部任务 <span>{tasks.length}</span>
-                </button>
-              </div>
-              <input
-                className="search"
-                placeholder="搜索任务名称"
-                aria-label="搜索任务"
-                value={filter}
-                onChange={(e) => setFilter(e.target.value)}
-              />
-            </div>
-            {tasks.length === 0 ? (
-              <Empty
-                title="让一个 Skill 开始替你工作"
-                action={
-                  <Button
-                    className="primary"
-                    onClick={() =>
-                      setTaskEditor({
-                        definition: newDraft(),
-                      })
-                    }
-                  >
-                    <Plus size={16} />
-                    创建第一个任务
-                  </Button>
-                }
-              >
-                选择
-                Skill，描述本次要做的事，再设置时间和通知目标。取数与业务处理由
-                Agent 按 Skill 完成。
-              </Empty>
-            ) : (
-              <div className="table-wrap task-table">
-                <table>
-                  <thead>
-                    <tr>
-                      <th>任务 / Skill</th>
-                      <th>触发计划</th>
-                      <th>下一次运行</th>
-                      <th>状态</th>
-                      <th className="right">操作</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {tasks
-                      .filter((t) => t.definition.name.includes(filter))
-                      .map((t) => (
-                        <tr key={t.id}>
-                          <td>
-                            <button
-                              className="name-button"
-                              onClick={() => setTaskEditor(t)}
-                            >
-                              {t.definition.name}
-                            </button>
-                            <small>
-                              {skillByName[t.definition.skill_name]?.manifest
-                                .display_name || t.definition.skill_name}{" "}
-                              · {short(t.definition.skill_version)}
-                            </small>
-                            <small className="task-destination">
-                              {destinationLabel(
-                                connections.find(
-                                  (c) =>
-                                    c.id ===
-                                    t.definition.actions.find(
-                                      (a: Obj) => a.target_id,
-                                    )?.target_id,
-                                ),
-                              )}
-                            </small>
-                          </td>
-                          <td data-label="触发计划">
-                            {scheduleLabel(t.definition.trigger)}
-                          </td>
-                          <td className="muted" data-label="下一次运行">
-                            {date(t.next_due_ms, t.definition.trigger.timezone)}
-                          </td>
-                          <td>
-                            <span
-                              className={
-                                "badge " +
-                                (t.enabled ? "completed" : "cancelled")
-                              }
-                            >
-                              <i />
-                              {t.definition.trigger.kind === "manual"
-                                ? "手动任务"
-                                : t.enabled
-                                  ? "计划已启用"
-                                  : "计划未启用"}
-                            </span>
-                            {t.active_run_id && (
-                              <button
-                                className="text-button"
-                                onClick={() => setSelectedRun(t.active_run_id)}
-                              >
-                                查看当前运行
-                              </button>
-                            )}
-                          </td>
-                          <td>
-                            <div className="row-actions">
-                              <button
-                                onClick={() => run(t)}
-                                disabled={busy || !!t.active_run_id}
-                                title="预览：执行 Agent，不发送平台通知"
-                              >
-                                <Play size={15} />
-                                预览
-                              </button>
-                              <button
-                                onClick={() => setConfirmRun(t)}
-                                disabled={busy || !!t.active_run_id}
-                              >
-                                正式运行
-                              </button>
-                              {t.definition.trigger.kind !== "manual" && (
-                                <button
-                                  onClick={() => toggle(t)}
-                                  disabled={busy}
-                                >
-                                  {t.enabled ? "停用" : "启用"}
-                                </button>
-                              )}
-                              <button onClick={() => setTaskEditor(t)}>
-                                编辑
-                              </button>
-                            </div>
-                          </td>
-                        </tr>
-                      ))}
-                  </tbody>
-                </table>
-                {tasks.filter((t) => t.definition.name.includes(filter))
-                  .length === 0 && (
-                    <p className="inline-empty">没有匹配的任务</p>
-                  )}
-              </div>
-            )}
-            <div className="flow-note">
-              <span>
-                <Clock size={16} />
-                计划触发
-              </span>
-              <ChevronRight size={14} />
-              <span>
-                <Bot size={16} />
-                Agent 加载 Skill
-              </span>
-              <ChevronRight size={14} />
-              <span>
-                <Terminal size={16} />按 Skill 调用工具
-              </span>
-              <ChevronRight size={14} />
-              <span>
-                <FileText size={16} />
-                结果与通知
-              </span>
-            </div>
-          </>
-        )}
+        {page === "tasks" && <TaskList
+          tasks={tasks} skills={skills} connections={connections} busy={busy}
+          connected={taskSnapshotFresh && connectionState !== "offline"}
+          onEdit={(task: Obj) => setTaskEditor(task)}
+          onCopy={(task: Obj) => setTaskEditor({ definition: { ...JSON.parse(JSON.stringify(task.definition)), name: task.definition.name + " · 副本", enabled: false } })}
+          onHistory={(id: string) => navigate("runs?task=" + encodeURIComponent(id))}
+          onOpenRun={openRun} onToggle={setConfirmToggle}
+          onRun={setConfirmRun}
+          onCreate={() => setTaskEditor({ definition: newDraft() })}
+        />}
+
         {page === "skills" && (
           <SkillLibrary
             skills={skills}
@@ -721,53 +603,8 @@ function App() {
             onError={(msg) => setError(msg)}
           />
         )}
-        {page === "runs" &&
-          (runs.length ? (
-            <div className="table-wrap">
-              <table>
-                <thead>
-                  <tr>
-                    <th>任务</th>
-                    <th>执行方式</th>
-                    <th>开始时间</th>
-                    <th>结果</th>
-                    <th />
-                  </tr>
-                </thead>
-                <tbody>
-                  {runs.map((r) => (
-                    <tr key={r.id}>
-                      <td>
-                        <strong>
-                          {taskById[r.automation_id]?.definition.name ||
-                            r.automation_id}
-                        </strong>
-                        <small>{short(r.id.replace("run_", ""))}</small>
-                      </td>
-                      <td>{r.mode === "preview" ? "预览" : "正式运行"}</td>
-                      <td>{date(r.created_at)}</td>
-                      <td>
-                        <Badge status={r.status} />
-                      </td>
-                      <td>
-                        <button
-                          className="text-button"
-                          onClick={() => setSelectedRun(r.id)}
-                        >
-                          查看结果
-                          <ArrowRight size={14} />
-                        </button>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          ) : (
-            <Empty icon={FileText} title="运行记录会保存在这里">
-              创建任务并预览后，可以查看 Agent 的结果与工具调用记录。
-            </Empty>
-          ))}
+        {page === "runs" && <RunHistory request={api} tasks={tasks} route={route} onNavigate={navigate} onOpenRun={openRun} />}
+
         {page === "settings" && (
           <>
             <EngineDiscovery request={api} onAdd={setConnectionEditor} />
@@ -860,7 +697,7 @@ function App() {
                   · 后台循环：{settings.runtime?.ready ? "正常" : "未就绪"}
                 </p>
                 <small>
-                  配置和凭据保存在本机。预览不会发送平台通知或提交业务状态；Agent
+                  配置和凭据保存在本机。运行任务会执行已保存的通知规则；Agent
                   工具仍按所选环境权限执行。
                 </small>
               </div>
@@ -938,10 +775,9 @@ function App() {
             )}
           </>
         )}
-      </main>
+      </div></main>
       {error &&
-        (taskEditor ||
-          skillEditor ||
+        (skillEditor ||
           connectionEditor ||
           confirmRun ||
           retry) && (
@@ -952,37 +788,6 @@ function App() {
             </button>
           </div>
         )}
-      {taskEditor && (
-        <TaskEditor
-          value={taskEditor}
-          skills={skills}
-          connections={connections}
-          cardDesigns={cardDesigns}
-          cardTemplates={cardTemplates}
-          codex={settings.codex}
-          onTargetCreated={targetCreated}
-          saving={busy}
-          onClose={() => setTaskEditor(null)}
-          onSave={async (v: any) => {
-            const path =
-              "/automations" + (taskEditor.id ? "/" + taskEditor.id : "");
-            try {
-              await act(
-                () =>
-                  api(path, taskEditor.id ? "PUT" : "POST", {
-                    ...v,
-                    ...(taskEditor.id
-                      ? { expected_revision: taskEditor.current_revision }
-                      : {}),
-                  }),
-                "任务已保存",
-              );
-              setTaskEditor(null);
-              navigate("tasks");
-            } catch { }
-          }}
-        />
-      )}
       {skillEditor && (
         <SkillEditor
           value={skillEditor}
@@ -1015,6 +820,7 @@ function App() {
           }}
         />
       )}
+      {legacyImportOpen && <LegacyImport request={api} settings={settings} connections={connections} onClose={() => setLegacyImportOpen(false)} onImported={async (task: Obj) => { setLegacyImportOpen(false); await load(); setNotice(`已导入「${task.definition.name}」，保持停用；旧版历史 ${task.source?.history_count || 0} 次`); navigate("tasks"); }} />}
       {connectionEditor && (
         <ConnectionEditor
           value={connectionEditor}
@@ -1046,9 +852,10 @@ function App() {
       {selectedRun && (
         <RunDetail
           id={selectedRun}
-          onClose={() => setSelectedRun(null)}
-          onEditTask={(taskId: string) => {
-            setSelectedRun(null);
+          onClose={closeRun}
+          onEditTask={(taskId: string, sourceRunId = "") => {
+            setWatchPreviewSeed(sourceRunId);
+            closeRun();
             setTaskEditor(taskById[taskId]);
           }}
           onCancel={async () => {
@@ -1063,7 +870,7 @@ function App() {
       )}
       {confirmRun && (
         <Modal
-          title="正式运行任务"
+          title="运行一次"
           onClose={() => setConfirmRun(null)}
           footer={
             <>
@@ -1071,17 +878,19 @@ function App() {
               <Button
                 className="primary"
                 loading={busy}
-                onClick={() => run(confirmRun, "execute")}
+                disabled={!taskSnapshotFresh || connectionState === "offline"}
+                onClick={() => run(confirmRun)}
               >
-                启动 Agent 并执行
+                确认运行
               </Button>
             </>
           }
         >
           <p>
             运行「{confirmRun.definition.name}」，Agent 会按 Skill
-            使用已授权工具，成功后提交业务状态并执行配置的结果通知。
+            使用已授权工具，并按已保存的关注规则和通知配置交付结果。
           </p>
+          {!confirmRun.enabled && <p className="version-notice">该任务已停用。本次仅手动运行一次，不会启用自动计划。</p>}
           <div className="callout">
             通知目标：
             {confirmRun.definition.actions
@@ -1091,6 +900,7 @@ function App() {
               )
               .join("、") || "仅保存报告"}
           </div>
+          {error && <p className="form-error" role="alert">{error}</p>}
         </Modal>
       )}
       {retry && (
@@ -1108,6 +918,7 @@ function App() {
           }}
         />
       )}
+      {confirmToggle && <Modal title={confirmToggle.enabled ? "停用任务" : "启用任务"} onClose={() => { if (!busy) setConfirmToggle(null); }} footer={<><button disabled={busy} onClick={() => setConfirmToggle(null)}>取消</button><Button className="primary" loading={busy} disabled={!taskSnapshotFresh || connectionState === "offline"} onClick={() => toggle(confirmToggle)}>{confirmToggle.enabled ? "确认停用" : "确认启用"}</Button></>}><p>{confirmToggle.enabled ? `停用「${confirmToggle.definition.name}」后，不再接纳自动触发，并取消此任务的排队项。` : `启用「${confirmToggle.definition.name}」。`}</p><p>{confirmToggle.enabled ? "已经执行的运行继续进行；需要中止时，请进入运行详情单独取消。" : confirmToggle.definition.trigger.kind === "manual" ? "该任务只有手动触发，启用不会创建定时计划。" : "按保存的计划安排后续触发，不补跑停用期间的历史时段。"}</p>{error && <p className="form-error" role="alert">{error}</p>}</Modal>}
     </div>
   );
 }
@@ -1211,687 +1022,6 @@ function LoginView({ change, onDone, onLogin }: any) {
   );
 }
 
-function TaskEditor({
-  value,
-  skills,
-  connections,
-  codex,
-  cardDesigns = [],
-  cardTemplates = [],
-  saving,
-  onSave,
-  onClose,
-  onTargetCreated,
-}: any) {
-  const [v, setV] = useState<Obj>(JSON.parse(JSON.stringify(value.definition)));
-  const [tab, setTab] = useState(0);
-  const [chooseGroup, setChooseGroup] = useState(false);
-  const [target, setTarget] = useState(
-    v.actions.find((a: Obj) => a.target_id)?.target_id || "",
-  );
-  const [when, setWhen] = useState(
-    v.actions.find((a: Obj) => a.target_id)?.when || "always",
-  );
-  const [template, setTemplate] = useState(
-    v.actions.find((a: Obj) => a.target_id)?.template ||
-    "{{title}}\n\n{{body}}",
-  );
-  const [cardMode, setCardMode] = useState(
-    v.actions.find((a: Obj) => a.target_id)?.card_mode || "auto",
-  );
-  const [cardId, setCardId] = useState(
-    v.actions.find((a: Obj) => a.target_id)?.card_design_ref?.id || "",
-  );
-  const [cardRevision, setCardRevision] = useState<number | undefined>(
-    v.actions.find((a: Obj) => a.target_id)?.card_design_ref?.revision,
-  );
-  const [templateId, setTemplateId] = useState(
-    v.actions.find((a: Obj) => a.target_id)?.card_template_ref?.id || "",
-  );
-  const [templateRevision, setTemplateRevision] = useState<number | undefined>(
-    v.actions.find((a: Obj) => a.target_id)?.card_template_ref?.revision,
-  );
-  const skill = skills.find((s: Obj) => s.name === v.skill_name);
-  const set = (k: string, x: any) => setV({ ...v, [k]: x });
-  const models = connections.filter((c: Obj) => c.kind === "model");
-  const environments = connections.filter((c: Obj) => c.kind === "environment");
-  function submit(e: React.FormEvent) {
-    e.preventDefault();
-    const form = e.currentTarget as HTMLFormElement;
-    if (!form.checkValidity()) {
-      const invalid = form.querySelector<HTMLElement>(":invalid");
-      const step = invalid?.closest<HTMLElement>("[data-step]");
-      setTab(Number(step?.dataset.step || 0));
-      setTimeout(
-        () =>
-          invalid &&
-          "reportValidity" in invalid &&
-          (invalid as HTMLInputElement).reportValidity(),
-        0,
-      );
-      return;
-    }
-    const c = connections.find((c: Obj) => c.id === target);
-    const actions = [
-      { id: "report", kind: "artifact", when: "always" },
-      ...(c
-        ? [
-          {
-            id:
-              value.definition.actions.find((a: Obj) => a.target_id)?.id ||
-              "notify",
-            kind: c.kind,
-            target_id: c.id,
-            target_revision: c.revision,
-            card_mode: cardMode,
-            card_design_ref:
-              cardMode === "design"
-                ? {
-                  id: cardId,
-                  revision: cardRevision,
-                }
-                : null,
-            card_template_ref:
-              cardMode === "template"
-                ? {
-                  id: templateId,
-                  revision: templateRevision,
-                }
-                : null,
-            when,
-            template,
-          },
-        ]
-        : []),
-    ];
-    onSave({ ...v, actions });
-  }
-  return (
-    <Modal
-      wide
-      title={value.id ? "编辑任务" : "新建自动化任务"}
-      onClose={onClose}
-      footer={
-        <>
-          <span className="footer-note wizard-note">
-            保存后可先预览，核对 Agent 的结果。
-          </span>
-          <button onClick={onClose}>取消</button>
-          {tab > 0 && <button onClick={() => setTab(tab - 1)}>上一步</button>}
-          {tab < 2 ? (
-            <button className="primary" onClick={() => setTab(tab + 1)}>
-              下一步 <ArrowRight size={15} />
-            </button>
-          ) : (
-            <Button
-              className="primary"
-              loading={saving}
-              form="task-form"
-              type="submit"
-            >
-              保存任务
-            </Button>
-          )}
-        </>
-      }
-    >
-      <div className="step-tabs">
-        {["任务与 Skill", "触发计划", "结果与通知"].map((x, i) => (
-          <button
-            key={x}
-            className={tab === i ? "current" : ""}
-            onClick={() => setTab(i)}
-          >
-            <span>{i + 1}</span>
-            {x}
-          </button>
-        ))}
-      </div>
-      <form id="task-form" onSubmit={submit} noValidate>
-        <div data-step="0" hidden={tab !== 0}>
-          <Field label="任务名称">
-            <input
-              autoFocus
-              value={v.name}
-              onChange={(e) => set("name", e.target.value)}
-              required
-              placeholder="例如：每天整理工作简报"
-            />
-          </Field>
-          <Field
-            label="使用哪个 Skill"
-            hint="Skill 定义取数方式、判断规则与处理方法；Agent 会按说明调用工具。"
-          >
-            <select
-              value={v.skill_name}
-              required
-              onChange={(e) => {
-                const s = skills.find((s: Obj) => s.name === e.target.value);
-                setV({
-                  ...v,
-                  skill_name: e.target.value,
-                  skill_version: "latest",
-                  inputs: {},
-                  name: v.name || s.manifest.display_name,
-                });
-              }}
-            >
-              <option value="">选择 Skill</option>
-              {skills.map((s: Obj) => (
-                <option key={s.name} value={s.name}>
-                  {s.manifest.display_name}
-                </option>
-              ))}
-            </select>
-          </Field>
-          {skill && (
-            <div className="selected-skill">
-              <BookOpen size={18} />
-              <div>
-                <strong>{skill.manifest.display_name}</strong>
-                <p>{skill.manifest.description}</p>
-                <small>
-                  版本：
-                  {v.skill_version === "latest"
-                    ? "保存时绑定最新版本"
-                    : short(v.skill_version)}
-                </small>
-                {v.executor === "cody" && (
-                  <small>
-                    Cody SDK 工具范围：
-                    {(skill.manifest.allowed_tools || []).length
-                      ? skill.manifest.allowed_tools
-                        .map((name: string) => toolNames[name] || name)
-                        .join("、")
-                      : "使用运行环境授权的工具"}
-                  </small>
-                )}
-                {value.id && (
-                  <button
-                    type="button"
-                    className="text-button"
-                    onClick={() => set("skill_version", "latest")}
-                  >
-                    升级到最新版本
-                  </button>
-                )}
-              </div>
-            </div>
-          )}
-          <Field label="这次希望 Agent 做什么">
-            <textarea
-              rows={4}
-              value={v.task_prompt}
-              onChange={(e) => set("task_prompt", e.target.value)}
-              required
-              placeholder="例如：使用这个 Skill，整理昨天的业务情况，重点关注需要处理的事项。"
-            />
-          </Field>
-          {skill &&
-            Object.entries(skill.manifest.input_schema || {}).map(
-              ([key, p]: any) => (
-                <Field key={key} label={p.label || key} hint={p.description}>
-                  {p.type === "boolean" ? (
-                    <input
-                      type="checkbox"
-                      checked={v.inputs[key] ?? p.default ?? false}
-                      onChange={(e) =>
-                        set("inputs", { ...v.inputs, [key]: e.target.checked })
-                      }
-                    />
-                  ) : (
-                    <input
-                      type={
-                        ["integer", "number"].includes(p.type)
-                          ? "number"
-                          : "text"
-                      }
-                      min={p.min}
-                      max={p.max}
-                      required={p.required}
-                      value={v.inputs[key] ?? p.default ?? ""}
-                      onChange={(e) =>
-                        set("inputs", {
-                          ...v.inputs,
-                          [key]: ["integer", "number"].includes(p.type)
-                            ? Number(e.target.value)
-                            : e.target.value,
-                        })
-                      }
-                    />
-                  )}
-                </Field>
-              ),
-            )}
-          <Field
-            label="运行引擎"
-            hint="Skill 定义做事方法；引擎与工作区可以分别选择。"
-          >
-            <select
-              value={
-                v.engine_ref
-                  ? "engine:" + v.engine_ref.id
-                  : v.executor || "cody"
-              }
-              onChange={(e) => {
-                const engine = connections.find(
-                  (c: Obj) => "engine:" + c.id === e.target.value,
-                );
-                setV({
-                  ...v,
-                  executor: engine
-                    ? engine.config.backend || "codex"
-                    : e.target.value,
-                  engine_ref: engine
-                    ? { id: engine.id, revision: engine.revision }
-                    : null,
-                  model_ref: e.target.value === "cody" ? v.model_ref : null,
-                });
-              }}
-            >
-              <option value="codex">本机 Codex CLI · 默认登录</option>
-              <option value="gemini">本机 Gemini CLI · 默认配置</option>
-              <option value="trae">本机 Trae CLI 2.0 · 默认配置</option>
-              {connections
-                .filter((c: Obj) => c.kind === "engine")
-                .map((c: Obj) => (
-                  <option key={c.id} value={"engine:" + c.id}>
-                    {c.name} · {engineNames[c.config.backend || "codex"]}
-                  </option>
-                ))}
-              <option value="cody">模型 API · 使用 API Key</option>
-            </select>
-          </Field>
-          {v.executor !== "cody" && (
-            <>
-              <div className="callout">
-                使用 {engineNames[v.executor] || "Agent"}{" "}
-                的登录与工具配置；在后台机器完成登录后，通过预览验证。
-                {v.executor === "gemini" &&
-                  "只读使用 Plan 模式，可写使用 auto_edit；需要审批的工具不会自动放行，不等同于 Codex 文件沙箱。"}
-                {v.executor === "custom" &&
-                  "自定义程序需实现系统说明中的 JSON 协议，并自行落实任务权限。"}
-              </div>
-              <Field
-                label="Agent 执行权限"
-                hint="后台不弹交互确认；超出所选权限的操作会失败，不会自动扩大权限。"
-              >
-                <select
-                  value={v.codex_sandbox || "read-only"}
-                  onChange={(e) => set("codex_sandbox", e.target.value)}
-                >
-                  <option value="read-only">只读 · 阅读、检查与生成报告</option>
-                  <option value="workspace-write">
-                    工作目录可写 · 允许修改该目录中的文件
-                  </option>
-                </select>
-              </Field>
-            </>
-          )}
-          <div className="form-grid">
-            {v.executor === "cody" && (
-              <Field
-                label="模型服务"
-                hint={
-                  models.length
-                    ? ""
-                    : "先在“工作区与引擎”添加模型，也可先保存停用的任务。"
-                }
-              >
-                <select
-                  value={v.model_ref?.id || ""}
-                  onChange={(e) => {
-                    const c = models.find((c: Obj) => c.id === e.target.value);
-                    set(
-                      "model_ref",
-                      c ? { id: c.id, revision: c.revision } : null,
-                    );
-                  }}
-                >
-                  <option value="">尚未选择模型</option>
-                  {models.map((c: Obj) => (
-                    <option key={c.id} value={c.id}>
-                      {c.name}
-                    </option>
-                  ))}
-                </select>
-              </Field>
-            )}
-            <Field
-              label="工作区"
-              hint={
-                v.executor !== "cody"
-                  ? "使用所选工作目录；工具与 MCP 由该 Agent 自身配置管理，SDK 工具勾选不适用于 CLI。"
-                  : "工具同时受 Skill 和环境限制；在环境中勾选工具，不会扩大 Skill 的工具范围。"
-              }
-            >
-              <select
-                value={v.environment_ref?.id || ""}
-                onChange={(e) => {
-                  const c = environments.find(
-                    (c: Obj) => c.id === e.target.value,
-                  );
-                  set(
-                    "environment_ref",
-                    c ? { id: c.id, revision: c.revision } : null,
-                  );
-                }}
-              >
-                <option value="">本机默认工作区</option>
-                {environments.map((c: Obj) => (
-                  <option key={c.id} value={c.id}>
-                    {c.name}
-                  </option>
-                ))}
-              </select>
-            </Field>
-          </div>
-        </div>
-        <div data-step="1" hidden={tab !== 1}>
-          <Field label="何时唤醒 Agent">
-            <select
-              value={v.trigger.kind}
-              onChange={(e) =>
-                set("trigger", { ...v.trigger, kind: e.target.value })
-              }
-            >
-              <option value="manual">手动运行</option>
-              <option value="cron">定时计划</option>
-              <option value="interval">固定间隔</option>
-              <option value="webhook">外部 Webhook 事件</option>
-            </select>
-          </Field>
-          {v.trigger.kind === "cron" && (
-            <>
-              <Field label="运行时间">
-                <select
-                  value={
-                    ["0 9 * * *", "0 9 * * 1", "0 18 * * 1-5"].includes(
-                      v.trigger.cron,
-                    )
-                      ? v.trigger.cron
-                      : "custom"
-                  }
-                  onChange={(e) =>
-                    set("trigger", {
-                      ...v.trigger,
-                      cron:
-                        e.target.value === "custom"
-                          ? "0 10 * * *"
-                          : e.target.value,
-                    })
-                  }
-                >
-                  <option value="0 9 * * *">每天 09:00</option>
-                  <option value="0 9 * * 1">每周一 09:00</option>
-                  <option value="0 18 * * 1-5">工作日 18:00</option>
-                  <option value="custom">自定义 Cron</option>
-                </select>
-              </Field>
-              <Field
-                label="Cron 表达式"
-                hint="五字段：分、时、日、月、周。例如 0 9 * * * 为每天 09:00。"
-              >
-                <input
-                  value={v.trigger.cron}
-                  onChange={(e) =>
-                    set("trigger", { ...v.trigger, cron: e.target.value })
-                  }
-                />
-              </Field>
-            </>
-          )}
-          {v.trigger.kind === "interval" && (
-            <Field label="间隔（分钟）">
-              <input
-                type="number"
-                min="1"
-                max="525600"
-                value={v.trigger.interval_seconds / 60}
-                onChange={(e) =>
-                  set("trigger", {
-                    ...v.trigger,
-                    interval_seconds: Number(e.target.value) * 60,
-                  })
-                }
-              />
-            </Field>
-          )}
-          {["cron", "interval"].includes(v.trigger.kind) && (
-            <Field label="时区">
-              <input
-                value={v.trigger.timezone}
-                onChange={(e) =>
-                  set("trigger", { ...v.trigger, timezone: e.target.value })
-                }
-              />
-            </Field>
-          )}
-          {v.trigger.kind === "webhook" && (
-            <div className="callout">
-              保存任务后，通过管理 API
-              生成独立的入站令牌。每次上游事件需提供固定的幂等键，网络重试复用同一个键。
-            </div>
-          )}
-          <Field
-            label="单次运行最长时间（秒）"
-            hint="达到上限会停止本次 Agent，保留失败记录。"
-          >
-            <input
-              type="number"
-              min="1"
-              max="3600"
-              value={v.timeout_seconds}
-              onChange={(e) => set("timeout_seconds", Number(e.target.value))}
-            />
-          </Field>
-        </div>
-        <div data-step="2" hidden={tab !== 2}>
-          <div className="callout">
-            <FileText size={19} />
-            Agent 结果和运行记录会保存在本机，报告可下载。
-          </div>
-          <Field label="将结果通知到">
-            <select value={target} onChange={(e) => setTarget(e.target.value)}>
-              <option value="">仅保存报告 · 不发送通知</option>
-              {connections
-                .filter(
-                  (c: Obj) =>
-                    !["model", "environment", "engine", "feishu_bot"].includes(c.kind),
-                )
-                .map((c: Obj) => (
-                  <option key={c.id} value={c.id}>
-                    {destinationLabel(c)}
-                  </option>
-                ))}
-            </select>
-          </Field>
-          {target &&
-            ["feishu_app", "feishu_webhook"].includes(
-              connections.find((c: Obj) => c.id === target)?.kind,
-            ) && (
-              <div className="task-card-style">
-                <Field label="飞书卡片样式">
-                  <select
-                    value={cardMode}
-                    onChange={(e) => setCardMode(e.target.value)}
-                  >
-                    <option value="auto">
-                      自动 · 使用 Skill 默认样式或按结果生成
-                    </option>
-                    <option value="design">选择已保存的样式</option>
-                    <option value="template">CardKit 官方模板 · 绑定变量</option>
-                    <option value="text">简版文本 · 兼容原正文模板</option>
-                  </select>
-                </Field>
-                {cardMode === "design" && (
-                  <Field label="选择卡片样式">
-                    <select
-                      value={cardId ? `${cardId}@${cardRevision}` : ""}
-                      required
-                      onChange={(e) => {
-                        const [id, revision] = e.target.value.split("@");
-                        setCardId(id);
-                        setCardRevision(
-                          revision ? Number(revision) : undefined,
-                        );
-                      }}
-                    >
-                      <option value="">请选择</option>
-                      {cardId &&
-                        cardRevision &&
-                        cardDesigns.some(
-                          (d: Obj) =>
-                            d.id === cardId &&
-                            d.skill_name === v.skill_name &&
-                            d.revision !== cardRevision,
-                        ) && (
-                          <option value={`${cardId}@${cardRevision}`}>
-                            保留当前固定样式 · 修订 {cardRevision}
-                          </option>
-                        )}
-                      {cardDesigns
-                        .filter((d: Obj) => d.skill_name === v.skill_name)
-                        .map((d: Obj) => (
-                          <option key={d.id} value={`${d.id}@${d.revision}`}>
-                            {d.name} · 修订 {d.revision}
-                          </option>
-                        ))}
-                    </select>
-                  </Field>
-                )}
-                {cardMode === "template" && (
-                  <Field label="选择 CardKit 官方模板">
-                    <select
-                      value={templateId ? `${templateId}@${templateRevision}` : ""}
-                      required
-                      onChange={(e) => {
-                        const [id, revision] = e.target.value.split("@");
-                        setTemplateId(id);
-                        setTemplateRevision(
-                          revision ? Number(revision) : undefined,
-                        );
-                      }}
-                    >
-                      <option value="">请选择</option>
-                      {templateId &&
-                        templateRevision &&
-                        cardTemplates.some(
-                          (d: Obj) =>
-                            d.id === templateId &&
-                            d.skill_name === v.skill_name &&
-                            d.revision !== templateRevision,
-                        ) && (
-                          <option value={`${templateId}@${templateRevision}`}>
-                            保留当前固定模板 · 修订 {templateRevision}
-                          </option>
-                        )}
-                      {cardTemplates
-                        .filter((d: Obj) => d.skill_name === v.skill_name)
-                        .map((d: Obj) => (
-                          <option key={d.id} value={`${d.id}@${d.revision}`}>
-                            {d.name} · 修订 {d.revision}
-                          </option>
-                        ))}
-                    </select>
-                  </Field>
-                )}
-                <p>卡片绑定本次实际结果，接纳运行时固定样式版本。</p>
-                <button
-                  type="button"
-                  className="text-button"
-                  onClick={() =>
-                    window.open(
-                      "/#cards?skill=" + encodeURIComponent(v.skill_name),
-                      "_blank",
-                    )
-                  }
-                >
-                  预览与设计此 Skill 的卡片
-                  <ArrowRight size={14} />
-                </button>
-              </div>
-            )}
-
-          <div
-            className={
-              "task-notification-summary " +
-              (target ? "configured" : "unconfigured")
-            }
-          >
-            <Bell size={19} />
-            <div>
-              <strong>
-                {destinationLabel(
-                  connections.find((c: Obj) => c.id === target),
-                )}
-              </strong>
-              <p>
-                {target
-                  ? "正式运行满足通知条件后发送到此目标。预览不会发送平台通知。"
-                  : "当前任务不会通知到飞书。请在下方选择机器人与目标群，或从已有目标中选择。"}
-              </p>
-            </div>
-          </div>
-          <button
-            type="button"
-            className="notification-picker-toggle"
-            onClick={() => setChooseGroup(!chooseGroup)}
-          >
-            {chooseGroup ? <X size={16} /> : <Plus size={16} />}
-            {chooseGroup ? "收起飞书群选择" : "选择或添加飞书通知群"}
-          </button>
-          {chooseGroup && (
-            <FeishuDestinationPicker
-              request={api}
-              showIdentity
-              onCreated={(value) => {
-                onTargetCreated(value);
-                setTarget(value.id);
-                setChooseGroup(false);
-              }}
-            />
-          )}
-          {target && (
-            <>
-              <Field label="什么时候通知">
-                <select value={when} onChange={(e) => setWhen(e.target.value)}>
-                  <option value="always">每次成功运行</option>
-                  <option value="on_event">Skill 产生新业务事件时</option>
-                </select>
-              </Field>
-              {(cardMode === "text" ||
-                !["feishu_app", "feishu_webhook"].includes(
-                  connections.find((c: Obj) => c.id === target)?.kind,
-                )) && (
-                  <Field
-                    label="消息模板"
-                    hint="支持 {{title}}、{{body}}、{{run_id}}；取数与业务策略仍在 Skill 中定义。"
-                  >
-                    <textarea
-                      className="code"
-                      rows={4}
-                      value={template}
-                      onChange={(e) => setTemplate(e.target.value)}
-                    />
-                  </Field>
-                )}
-            </>
-          )}
-          <label className="check-row">
-            <input
-              type="checkbox"
-              checked={v.enabled}
-              onChange={(e) => set("enabled", e.target.checked)}
-            />
-            保存后启用自动触发
-          </label>
-          <small>建议先保持停用，预览结果后再启用。</small>
-        </div>
-      </form>
-    </Modal>
-  );
-}
 
 function ConnectionList({ values, onEdit, empty, onTest, onCheck }: any) {
   const [checks, setChecks] = useState<Obj>({});
@@ -2245,7 +1375,7 @@ function RunNotificationSummary({ run }: { run: Obj }) {
             <div className="run-notification-target" key={target.id}>
               <strong>{destinationLabel(target)}</strong>
               {run.mode === "preview" ? (
-                <p>本次为预览，不发送平台通知。</p>
+                <p>这是一条旧版预览记录，当时未发送平台通知。</p>
               ) : deliveries.length ? (
                 deliveries.map((d: Obj) => {
                   let receipt: Obj = {};
@@ -2296,6 +1426,7 @@ function RunDetail({ id, onClose, onCancel, onEditTask }: any) {
   const [r, setR] = useState<Obj | null>(null);
   const [events, setEvents] = useState<Obj[]>([]);
   const [error, setError] = useState("");
+  const [detailTab, setDetailTab] = useState("summary");
   const notificationCards = (r?.definition?.actions || [])
     .filter((action: Obj) =>
       ["feishu_app", "feishu_webhook"].includes(action.kind),
@@ -2316,32 +1447,48 @@ function RunDetail({ id, onClose, onCancel, onEditTask }: any) {
       ? "工具已返回，Agent 继续处理"
       : latest?.payload?.message || "Agent 正在按 Skill 工作";
   useEffect(() => {
-    let alive = true;
+    let alive = true, loading = false, finished = false, after = 0;
+    const controller = new AbortController();
+    setEvents([]); setR(null); setError("");
     const load = async () => {
+      if (loading || finished || document.hidden) return;
+      loading = true;
       try {
-        const [v, e] = await Promise.all([
-          api("/runs/" + id),
-          api("/runs/" + id + "/events"),
+        const [v, first] = await Promise.all([
+          api("/runs/" + id, "GET", undefined, {}, controller.signal),
+          api("/runs/" + id + "/events?after=" + after, "GET", undefined, {}, controller.signal),
         ]);
-        if (alive) {
-          setR(v);
-          setEvents(e.items);
+        const incoming = [...first.items];
+        let batch = first, count = 0;
+        let nextAfter = first.next_after ?? incoming[incoming.length - 1]?.sequence ?? after;
+        while (batch.has_more && count++ < 3 && alive) {
+          batch = await api("/runs/" + id + "/events?after=" + nextAfter, "GET", undefined, {}, controller.signal);
+          incoming.push(...batch.items);
+          const next = batch.next_after ?? batch.items[batch.items.length - 1]?.sequence ?? nextAfter;
+          if (next <= nextAfter) break;
+          nextAfter = next;
         }
-      } catch (e: any) {
-        if (alive) setError(e.message);
-      }
+        if (alive) {
+          after = nextAfter;
+          setR(v); setError("");
+          setEvents(previous => { const seen = new Set(previous.map(e => e.sequence)); return [...previous, ...incoming.filter(e => !seen.has(e.sequence))]; });
+          finished = !batch.has_more && !["queued", "running", "cancelling"].includes(v.status) && (v.deliveries || []).every((d: Obj) => ["sent", "failed", "unknown", "cancelled"].includes(d.status));
+        }
+      } catch (e: any) { if (alive && !controller.signal.aborted) setError("执行信息暂未同步，已保留上次记录。" + e.message); }
+      finally { loading = false; }
     };
     load();
     const timer = setInterval(load, 1500);
-    return () => {
-      alive = false;
-      clearInterval(timer);
-    };
+    document.addEventListener("visibilitychange", load);
+    return () => { alive = false; controller.abort(); clearInterval(timer); document.removeEventListener("visibilitychange", load); };
   }, [id]);
   return (
     <Modal
       wide
-      title="Agent 运行详情"
+      className={detailTab === "watch" ? "watch-run-modal" : ""}
+      overlayClassName={detailTab === "watch" ? "watch-run-overlay" : ""}
+      title={detailTab === "watch" && r ? `${r.definition.name} · r${r.revision}（规则快照已锁定）` : "Agent 运行详情"}
+      headerActions={detailTab === "watch" && r ? <><button type="button" onClick={onClose}>返回任务运行历史</button><button type="button" onClick={() => onEditTask(r.automation_id, r.id)}>基于此结果预演规则</button></> : null}
       onClose={onClose}
       footer={
         <>
@@ -2368,6 +1515,9 @@ function RunDetail({ id, onClose, onCancel, onEditTask }: any) {
         </div>
       ) : (
         <>
+          <div className="watch-run-tabs" role="tablist" aria-label="运行详情视图"><button type="button" role="tab" aria-selected={detailTab === "summary"} className={detailTab === "summary" ? "selected" : ""} onClick={() => setDetailTab("summary")}>执行摘要与产物</button><button type="button" role="tab" aria-selected={detailTab === "watch"} className={detailTab === "watch" ? "selected" : ""} onClick={() => setDetailTab("watch")}>关注与提醒回看</button><button type="button" role="tab" aria-selected={detailTab === "logs"} className={detailTab === "logs" ? "selected" : ""} onClick={() => setDetailTab("logs")}>增量日志 ({events.length})</button></div>
+          {detailTab === "watch" && <React.Suspense fallback={<p role="status">正在加载关注快照…</p>}><WatchRunDetail run={r} onPreview={(value: Obj) => onEditTask(value.automation_id, value.id)} /></React.Suspense>}
+          <div hidden={detailTab !== "summary"}>
           <div className="run-context">
             <strong>{r.definition.name}</strong>
             <p>
@@ -2382,7 +1532,7 @@ function RunDetail({ id, onClose, onCancel, onEditTask }: any) {
           <div className="run-meta">
             <Badge status={r.status} />
             <span>
-              {r.mode === "preview" ? "预览 · 不发送平台通知" : "正式运行"}
+              {r.mode === "preview" ? "旧版预览 · 当时未发送" : "任务运行"}
             </span>
             <span>{date(r.created_at)}</span>
           </div>
@@ -2414,7 +1564,9 @@ function RunDetail({ id, onClose, onCancel, onEditTask }: any) {
                   : "等待执行"}
             </span>
           </div>
+          {["queued", "running", "cancelling"].includes(r.status) && <div className="run-activity" role="status"><strong>{r.status === "queued" ? "等待执行器" : r.status === "cancelling" ? "正在结束运行" : liveMessage}</strong><span>{events.length ? `最近活动 ${date(events[events.length - 1].created_at)} · 距今 ${Math.max(0, Math.floor((Date.now() - events[events.length - 1].created_at) / 1000))} 秒` : "尚未收到执行记录"}</span><small>当前显示 {events.length} 条记录，持续增量同步；未收到新活动不等同于运行失败。</small></div>}
           <RunNotificationSummary run={r} />
+
           {cardSnapshot && (
             <details className="run-card-preview">
               <summary>查看本次卡片样式</summary>
@@ -2475,10 +1627,12 @@ function RunDetail({ id, onClose, onCancel, onEditTask }: any) {
               <p>
                 {["queued", "running", "cancelling"].includes(r.status)
                   ? "下方会持续更新会话状态和实际工具记录，报告生成后可下载。"
-                  : "下方保留已收到的执行记录。调整任务后，可先预览核对结果。"}
+                  : "下方保留已收到的执行记录。可调整任务后重新运行。"}
               </p>
             </div>
           )}
+          </div>
+          <div hidden={detailTab === "watch"}>
           <h3 className="detail-heading">执行记录</h3>
           <div className="timeline">
             {events.map((e: Obj) => (
@@ -2535,6 +1689,7 @@ function RunDetail({ id, onClose, onCancel, onEditTask }: any) {
                 </div>
               </div>
             ))}
+          </div>
           </div>
         </>
       )}

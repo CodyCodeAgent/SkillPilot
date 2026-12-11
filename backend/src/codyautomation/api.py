@@ -1,9 +1,11 @@
 from __future__ import annotations
 
+import asyncio
 import hmac
 import importlib.metadata
 import json
 import logging
+import os
 import secrets
 import time
 from contextlib import asynccontextmanager
@@ -20,10 +22,25 @@ from . import APP_NAME, __version__
 from .card_models import CardSpec, CardTemplateSpec
 from .card_refinements import RefinementRequest
 from .config import Settings
-from .domain import ConnectionInput, Problem, RunRequest, SkillPublish, TaskDefinition, TaskUpdate
+from .domain import (
+    Action,
+    ConnectionInput,
+    MentionRule,
+    Problem,
+    RunRequest,
+    SkillPublish,
+    SkillResult,
+    TaskDefinition,
+    TaskUpdate,
+    Trigger,
+    Watcher,
+    WatchPolicy,
+    WatchRule,
+)
 from .runtime import DEFAULT_TOOLS, Runtime
 from .security import digest
 from .store import audit, new_id
+from .watch_drafts import DraftRequest
 
 API = "/api/v1"
 
@@ -107,6 +124,47 @@ class FeishuLogout(Payload):
 
 class TestConnection(Payload):
     send: bool = False
+
+
+class TaskEnabled(Payload):
+    enabled: bool
+    expected_revision: int = Field(ge=1)
+
+
+class MentionPreview(Payload):
+    skill_name: str = Field(min_length=1, max_length=200)
+    source_run_id: str | None = None
+    rules: list[MentionRule] = Field(default_factory=list, max_length=8)
+
+
+class WatchPreview(Payload):
+    action_id: str = Field(default="notify", pattern=r"^[a-z][a-z0-9_-]{0,63}$")
+    run_id: str | None = Field(default=None, max_length=100)
+    sample_result: SkillResult | None = None
+    skill_name: str | None = None
+    automation_id: str | None = None
+    watchers: list[Watcher] = Field(default_factory=list, max_length=20)
+    watch_rules: list[WatchRule] = Field(default_factory=list, max_length=12)
+    watch_policy: WatchPolicy = Field(default_factory=WatchPolicy)
+    delivery_mode: str = "always_mention_on_hit"
+    run_semantic: bool = False
+    engine_ref: dict | None = None
+    model_ref: dict | None = None
+
+
+class LegacySource(Payload):
+    path: str = Field(min_length=1, max_length=4096)
+
+
+class SchedulePreview(Payload):
+    trigger: Trigger
+
+
+class LegacyImport(LegacySource):
+    legacy_id: str = Field(min_length=1, max_length=100)
+    engine_ref: dict | None = None
+    environment_ref: dict | None = None
+    target_id: str | None = None
 
 
 class FeishuTarget(Payload):
@@ -429,6 +487,63 @@ def create_app(settings: Settings | None = None, workers=True, static_dir: Path 
         definition = TaskDefinition.model_validate(value.model_dump(exclude={"expected_revision"}))
         return await runtime.tasks.save(definition, task_id, value.expected_revision)
 
+    @app.patch(API + "/automations/{task_id}/enabled")
+    async def task_enabled(task_id: str, value: TaskEnabled):
+        return await runtime.tasks.set_enabled(task_id, value.enabled, value.expected_revision)
+
+    @app.post(API + "/workbench/check")
+    async def configuration_check(value: TaskDefinition):
+        from .workbench import check_configuration
+
+        return await check_configuration(runtime, value)
+
+    @app.post(API + "/workbench/schedule-preview")
+    async def schedule_preview(value: SchedulePreview):
+        from .desktop import schedule_preview
+
+        return schedule_preview(value.trigger.model_dump())
+
+    @app.post(API + "/workbench/legacy/preview")
+    async def preview_legacy(value: LegacySource):
+        from .workbench import legacy_preview
+
+        return await legacy_preview(runtime, value.path)
+
+    @app.post(API + "/workbench/legacy/import", status_code=201)
+    async def import_legacy_task(value: LegacyImport):
+        from .workbench import import_legacy
+
+        return await import_legacy(
+            runtime,
+            value.path,
+            value.legacy_id,
+            engine_ref=value.engine_ref,
+            environment_ref=value.environment_ref,
+            target_id=value.target_id,
+        )
+
+    @app.get(API + "/automations/{task_id}/legacy-runs")
+    async def legacy_runs(
+        task_id: str, cursor: int = 0, limit: int = 50, status: str | None = None, mode: str | None = None
+    ):
+        if cursor < 0 or not 1 <= limit <= 100:
+            raise Problem("INVALID_PAGE", "分页参数无效")
+        await runtime.tasks.get(task_id)
+        raw = await runtime.store.read(
+            lambda db: db.execute(
+                "SELECT history_json FROM legacy_imports WHERE task_id=?", (task_id,)
+            ).fetchone()
+        )
+        rows = json.loads(raw[0]) if raw else []
+        if status:
+            rows = [r for r in rows if r["status"] == status]
+        if mode:
+            rows = [r for r in rows if r["mode"] == mode]
+        return {
+            "items": rows[cursor : cursor + limit],
+            "next_cursor": cursor + limit if cursor + limit < len(rows) else None,
+        }
+
     @app.delete(API + "/automations/{task_id}")
     async def delete_task(task_id: str):
         await runtime.tasks.delete(task_id)
@@ -474,19 +589,43 @@ def create_app(settings: Settings | None = None, workers=True, static_dir: Path 
         )
 
     @app.get(API + "/runs")
-    async def runs(task_id: str | None = None, limit: int = 50, cursor: int = 0):
-        if not 1 <= limit <= 100 or cursor < 0:
+    async def runs(
+        task_id: str | None = None,
+        limit: int = 50,
+        cursor: int = 0,
+        status: str | None = None,
+        mode: str | None = None,
+        before_ms: int | None = None,
+    ):
+        if not 1 <= limit <= 100 or cursor < 0 or (before_ms is not None and before_ms < 0):
             raise Problem("INVALID_PAGE", "分页参数无效")
+        if status is not None and status not in {
+            "queued",
+            "running",
+            "cancelling",
+            "completed",
+            "failed",
+            "cancelled",
+            "interrupted",
+        }:
+            raise Problem("INVALID_STATUS", "运行状态无效")
+        if mode is not None and mode not in {"preview", "execute"}:
+            raise Problem("INVALID_MODE", "执行方式无效")
+        snapshot = before_ms if before_ms is not None else time.time_ns() // 1_000_000
 
         def fetch(db):
             rows = db.execute(
-                "SELECT id,automation_id,mode,status,created_at,started_at,finished_at,error FROM runs "
-                "WHERE (? IS NULL OR automation_id=?) ORDER BY created_at DESC,id DESC LIMIT ? OFFSET ?",
-                (task_id, task_id, limit + 1, cursor),
+                "SELECT id,automation_id,mode,status,created_at,started_at,finished_at,error,context_json,definition_json FROM runs "
+                "WHERE (? IS NULL OR automation_id=?) AND (? IS NULL OR status=?) "
+                "AND (? IS NULL OR mode=?) AND created_at<=? ORDER BY created_at DESC,id DESC LIMIT ? OFFSET ?",
+                (task_id, task_id, status, status, mode, mode, snapshot, limit + 1, cursor),
             ).fetchall()
+            from .desktop import run_notification_summaries
+
             return {
-                "items": [dict(row) for row in rows[:limit]],
+                "items": run_notification_summaries(db, rows[:limit]),
                 "next_cursor": cursor + limit if len(rows) > limit else None,
+                "snapshot_before_ms": snapshot,
             }
 
         return await runtime.store.read(fetch)
@@ -497,15 +636,21 @@ def create_app(settings: Settings | None = None, workers=True, static_dir: Path 
 
     @app.get(API + "/runs/{run_id}/events")
     async def events(run_id: str, after: int = 0):
+        if after < 0:
+            raise Problem("INVALID_PAGE", "记录游标无效")
         await runtime.tasks.get_run(run_id)
         rows = await runtime.store.read(
             lambda db: db.execute(
                 "SELECT sequence,event_type,payload,created_at FROM run_events "
-                "WHERE run_id=? AND sequence>? ORDER BY sequence LIMIT 500",
+                "WHERE run_id=? AND sequence>? ORDER BY sequence LIMIT 501",
                 (run_id, after),
             ).fetchall()
         )
-        return {"items": [{**dict(row), "payload": json.loads(row["payload"])} for row in rows]}
+        return {
+            "items": [{**dict(row), "payload": json.loads(row["payload"])} for row in rows[:500]],
+            "next_after": rows[min(len(rows), 500) - 1]["sequence"] if rows else after,
+            "has_more": len(rows) > 500,
+        }
 
     @app.post(API + "/runs/{run_id}/cancel")
     async def cancel(run_id: str):
@@ -541,6 +686,167 @@ def create_app(settings: Settings | None = None, workers=True, static_dir: Path 
     @app.get(API + "/notifications/feishu/groups")
     async def feishu_groups(identity: str = "bot", cursor: str = "", bot_id: str = "lark_cli"):
         return await runtime.feishu.list_bot_groups(bot_id, identity, cursor)
+
+    @app.get(API + "/notifications/feishu/targets/{target_id}/members")
+    async def feishu_members(target_id: str, revision: int | None = None, cursor: str = ""):
+        return await runtime.feishu.members(target_id, revision, cursor)
+
+    @app.get(API + "/notifications/mentions/sources")
+    async def mention_sources(skill_name: str):
+        await runtime.catalog.get(skill_name)
+        rows = await runtime.store.read(
+            lambda db: db.execute(
+                "SELECT id,created_at,mode,json_extract(definition_json,'$.name') AS task_name FROM runs "
+                "WHERE status='completed' AND json_extract(definition_json,'$.skill_name')=? "
+                "ORDER BY created_at DESC,id DESC LIMIT 50",
+                (skill_name,),
+            ).fetchall()
+        )
+        return {"items": [dict(r) for r in rows]}
+
+    @app.post(API + "/notifications/mentions/preview")
+    async def preview_mentions(value: MentionPreview):
+        from .cards import field_list
+        from .notification_rules import evaluate_rules
+
+        _, result, source = await runtime.cards.source(value.skill_name, value.source_run_id)
+        return {
+            "source": source,
+            "fields": [f for f in field_list(result) if f["path"].startswith("data.")],
+            **evaluate_rules([r.model_dump() for r in value.rules], result),
+            "note": "仅使用已有结果预演，不运行任务，不发送消息。实际提醒还需满足任务的通知时机。",
+        }
+
+    @app.get(API + "/notifications/watch/sources")
+    async def watch_sources(skill_name: str, automation_id: str | None = None):
+        from .cards import field_list
+
+        await runtime.catalog.get(skill_name)
+        if automation_id:
+            task = await runtime.tasks.get(automation_id)
+            if task["definition"]["skill_name"] != skill_name:
+                raise Problem("WATCH_SOURCE_MISMATCH", "任务不属于所选 Skill")
+        rows = await runtime.store.read(
+            lambda db: db.execute(
+                "SELECT * FROM runs WHERE json_extract(definition_json,'$.skill_name')=? "
+                "AND status IN ('completed','failed','cancelled','interrupted') "
+                "AND (? IS NULL OR automation_id=?) ORDER BY created_at DESC,rowid DESC LIMIT 50",
+                (skill_name, automation_id, automation_id),
+            ).fetchall()
+        )
+        runs, paths, event_types = [], {}, set()
+        for row in rows:
+            item = dict(row)
+            baseline = await runtime.tasks.watch_baseline(item)
+            runs.append(
+                {
+                    "id": item["id"],
+                    "task_name": json.loads(item["definition_json"])["name"],
+                    "automation_id": item["automation_id"],
+                    "created_at": item["created_at"],
+                    "status": item["status"],
+                    "mode": item["mode"],
+                    "revision": item["revision"],
+                    "baseline_run_id": baseline["id"] if baseline else None,
+                    "can_be_baseline": item["status"] == "completed" and item["mode"] == "execute",
+                }
+            )
+            if item["result_json"]:
+                result = json.loads(await runtime.vault.redact(item["result_json"]))
+                runs[-1]["result_title"] = str(result.get("title") or "")[:120]
+                runs[-1]["result_excerpt"] = str(result.get("body") or "").replace("\n", " ")[:180]
+                for field in field_list(result):
+                    if field["path"].startswith("data."):
+                        paths.setdefault(field["path"], field)
+                event_types.update(
+                    e["type"]
+                    for e in result.get("events", [])
+                    if isinstance(e, dict) and isinstance(e.get("type"), str)
+                )
+        return {"runs": runs, "paths": list(paths.values())[:200], "event_types": sorted(event_types)[:100]}
+
+    @app.post(API + "/notifications/watch/preview")
+    async def watch_preview(value: WatchPreview):
+        from .notification_rules import evaluate_watch, filter_cooldowns
+
+        result, baseline, life, cooldowns = None, None, None, {}
+        source, definition = None, {}
+        if value.run_id:
+            source = await runtime.tasks.get_run(value.run_id)
+            if value.automation_id and source["automation_id"] != value.automation_id:
+                raise Problem("WATCH_SOURCE_MISMATCH", "历史运行不属于当前任务")
+            if value.skill_name and source["definition"]["skill_name"] != value.skill_name:
+                raise Problem("WATCH_SOURCE_MISMATCH", "历史运行不属于当前 Skill")
+            if source["status"] not in {"completed", "failed", "cancelled", "interrupted"}:
+                raise Problem("WATCH_SOURCE_UNFINISHED", "请选择已结束的历史运行")
+            result, definition = source["result"], source["definition"]
+            baseline = await runtime.tasks.watch_baseline(source)
+            code = (source.get("error") or {}).get("code")
+            life = {"status": "timeout" if code == "RUN_TIMEOUT" else source["status"]}
+            rows = await runtime.store.read(
+                lambda db: db.execute(
+                    "SELECT rule_id,dedup_key,last_notified_at FROM watch_cooldowns WHERE automation_id=? AND action_id=? AND last_run_id!=?",
+                    (source["automation_id"], value.action_id, source["id"]),
+                ).fetchall()
+            )
+            cooldowns = {(r["rule_id"], r["dedup_key"]): r["last_notified_at"] for r in rows}
+        elif value.sample_result:
+            result = value.sample_result.model_dump()
+        else:
+            raise Problem("WATCH_SOURCE_REQUIRED", "请选择历史运行或提供结果样例")
+        action = Action(
+            id=value.action_id,
+            kind="feishu_app",
+            target_id="preview",
+            watchers=value.watchers,
+            watch_rules=value.watch_rules,
+            watch_policy=value.watch_policy,
+            delivery_mode=value.delivery_mode,
+        ).model_dump()
+        semantic = {}
+        if value.run_semantic:
+            definition = {**definition}
+            if value.engine_ref or value.model_ref:
+                definition.update(engine_ref=value.engine_ref, model_ref=value.model_ref)
+            answers = await asyncio.gather(
+                *(
+                    runtime.watch_drafts.semantic(r, result, definition)
+                    for r in action["watch_rules"]
+                    if r["enabled"] and r["kind"] == "semantic"
+                )
+            )
+            semantic = dict(
+                zip(
+                    (r["id"] for r in action["watch_rules"] if r["enabled"] and r["kind"] == "semantic"),
+                    answers,
+                )
+            )
+        evaluation = evaluate_watch(action, result, baseline, life, semantic)
+        final, _ = filter_cooldowns(evaluation, action, result, cooldowns, baseline=baseline)
+        from .notification_rules import mention_rule_names
+
+        return {
+            **final,
+            "source_run_id": value.run_id,
+            "card_mention_preview": {
+                "label": "关注提醒",
+                "rule_names": mention_rule_names(final),
+                "watchers": final["mentions"],
+            },
+            "note": "使用历史结果、当前规则与当前冷却状态预演；不重跑 Agent，不写入通知或冷却。",
+        }
+
+    @app.post(API + "/notifications/watch/drafts", status_code=202)
+    async def watch_compile(value: DraftRequest, idempotency_key: str | None = Header(default=None)):
+        return await runtime.watch_drafts.submit(value, idempotency_key)
+
+    @app.get(API + "/notifications/watch/drafts/{job_id}")
+    async def watch_draft(job_id: str):
+        return await runtime.watch_drafts.get(job_id)
+
+    @app.post(API + "/notifications/watch/drafts/{job_id}/cancel")
+    async def cancel_watch_draft(job_id: str):
+        return await runtime.watch_drafts.cancel(job_id)
 
     @app.post(API + "/notifications/feishu/targets", status_code=201)
     async def feishu_target(value: FeishuTarget):
@@ -792,9 +1098,24 @@ def create_app(settings: Settings | None = None, workers=True, static_dir: Path 
 
     @app.get(API + "/settings")
     async def settings_view():
+        from .workbench import instance_info
+
         return {
             "version": __version__,
             "runtime": runtime.health(),
+            "instance": instance_info(settings),
+            "legacy_sources": [
+                str(p.resolve())
+                for p in (
+                    [Path(os.environ["CODYAUTOMATION_LEGACY_DB"])]
+                    if os.environ.get("CODYAUTOMATION_LEGACY_DB")
+                    else [
+                        Path.home() / ".local/state/cody-previews/automation/automations/automations.sqlite3",
+                        Path.home() / ".cody/automations/automations.sqlite3",
+                    ]
+                )
+                if p.is_file()
+            ],
             "default_tools": DEFAULT_TOOLS,
             "default_workspace": str(settings.data_dir / "workspace"),
             "agent_version": importlib.metadata.version("cody-ai")

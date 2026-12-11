@@ -17,3 +17,5 @@ backend/src/codyautomation/static/
 *.key
 *.log
 artifacts/
+# Documentation screenshots stay local during source-only handoff.
+docs/assets/*.png

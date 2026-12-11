@@ -42,6 +42,11 @@ async def execute(envelope):
     ]
     if config.get("profile"):
         args += ["--profile", config["profile"]]
+    tool_free = envelope.get("purpose") in {"watch_compile", "watch_semantic"}
+    if tool_free:
+        from .watch_cli_policy import codex_overrides
+
+        args += codex_overrides(config)
     args += [
         "exec",
         "--json",
@@ -86,6 +91,14 @@ async def execute(envelope):
             "instructions": envelope["instructions"],
             "design_request": context["design_request"],
             "output_contract": "仅生成卡片设计。完整 CardSpec 放在 presentation_json；body 简述修改。data_json 为 {}，state_json 为 null，events 与 warnings 为数组。不调用工具，不读取文件，不取业务数据，不发送通知。",
+        }
+    if envelope.get("purpose") in {"watch_compile", "watch_semantic"}:
+        prompt = {
+            "instructions": envelope["instructions"],
+            "watch_request": context["watch_request"],
+            "output_schema": output_schema(),
+            "output_contract": "仅基于提供的资料输出 JSON；判断或规则候选放在 data_json，presentation_json=null，state_json=null，events=[]。没有工具权限，禁止读文件、运行命令、MCP、联网或发送消息。",
+            "tool_policy": {"allowed_tools": [], "mcp_servers": [], "max_tool_calls": 0},
         }
     process = await asyncio.create_subprocess_exec(
         *args,
@@ -142,6 +155,8 @@ async def execute(envelope):
             elif kind in {"item.started", "item.completed"}:
                 item = value.get("item", {})
                 if item.get("type") in {"command_execution", "mcp_tool_call", "web_search", "file_change"}:
+                    if tool_free:
+                        raise Problem("WATCH_TOOLS_FORBIDDEN", "关注判断发现工具调用，已终止本次模型请求")
                     if kind == "item.started":
                         names = {
                             "command_execution": "执行命令",

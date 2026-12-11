@@ -89,8 +89,10 @@ class ProcessExecutor:
         purpose=None,
         process_table="runs",
     ):
-        if process_table not in {"runs", "card_refinements"}:
+        if process_table not in {"runs", "card_refinements", "watch_rule_drafts", None}:
             raise ValueError("Unknown execution owner")
+        if process_table is None and purpose != "watch_semantic":
+            raise ValueError("Only bounded watch semantic jobs may be ephemeral")
         run_id = run["id"]
         folder = self.work_root / run_id
         folder.mkdir(parents=True, exist_ok=False, mode=0o700)
@@ -182,12 +184,17 @@ class ProcessExecutor:
                 raise Problem("EXECUTOR_START_FAILED", "无法确认执行进程身份")
 
             def register(db):
+                if process_table == "watch_rule_drafts":
+                    return db.execute(
+                        "UPDATE watch_rule_drafts SET pid=?,pid_start=? WHERE id=? AND status='running'",
+                        (proc.pid, started, run_id),
+                    ).rowcount
                 return db.execute(
                     f"UPDATE {process_table} SET pid=?,pid_start=? WHERE id=? AND execution_token=? AND status='running'",
                     (proc.pid, started, run_id, run["execution_token"]),
                 ).rowcount
 
-            if not await self.store.write(register):
+            if process_table is not None and not await self.store.write(register):
                 raise Problem("CANCELLED", "运行已取消")
             readers = [
                 asyncio.create_task(

@@ -512,8 +512,6 @@ def render(spec, result, *, run_id="", task_name="", status="preview"):
     }
 
 
-
-
 def coerce_template_value(raw, var: TemplateVariable):
     """Validate and normalize a runtime value against a CardKit TemplateVariable type."""
     if var.kind == "string":
@@ -521,8 +519,10 @@ def coerce_template_value(raw, var: TemplateVariable):
             return None, "对象或数组不能直接绑定为 string 变量"
         return str(raw), None
     if var.kind == "number":
-        if isinstance(raw, bool) or not isinstance(raw, (int, float)) or (
-            isinstance(raw, float) and not math.isfinite(raw)
+        if (
+            isinstance(raw, bool)
+            or not isinstance(raw, (int, float))
+            or (isinstance(raw, float) and not math.isfinite(raw))
         ):
             return None, "期望有限数值 (number)"
         return raw, None
@@ -554,6 +554,18 @@ def render_template(spec, result, *, run_id="", task_name="", status="preview", 
     warnings = []
 
     for var in spec.variables:
+        if var.name == spec.mention_var:
+            template_variable[var.name] = ""
+            diagnostics.append(
+                {
+                    "name": var.name,
+                    "kind": var.kind,
+                    "status": "ok",
+                    "value": "",
+                    "source": "关注提醒在运行时绑定",
+                }
+            )
+            continue
         raw = lookup(root, var.path) if var.path else MISSING
         if raw is not MISSING and raw is not None:
             val, err = coerce_template_value(raw, var)
@@ -561,7 +573,13 @@ def render_template(spec, result, *, run_id="", task_name="", status="preview", 
                 msg = f"变量 {var.name} 类型不匹配：{err}"
                 errors.append(msg)
                 diagnostics.append(
-                    {"name": var.name, "kind": var.kind, "status": "type_error", "value": None, "message": msg}
+                    {
+                        "name": var.name,
+                        "kind": var.kind,
+                        "status": "type_error",
+                        "value": None,
+                        "message": msg,
+                    }
                 )
             else:
                 template_variable[var.name] = val
@@ -577,7 +595,13 @@ def render_template(spec, result, *, run_id="", task_name="", status="preview", 
                     msg = f"变量 {var.name} 默认值不匹配：{err}"
                     errors.append(msg)
                     diagnostics.append(
-                        {"name": var.name, "kind": var.kind, "status": "type_error", "value": None, "message": msg}
+                        {
+                            "name": var.name,
+                            "kind": var.kind,
+                            "status": "type_error",
+                            "value": None,
+                            "message": msg,
+                        }
                     )
                 else:
                     template_variable[var.name] = val
@@ -595,7 +619,13 @@ def render_template(spec, result, *, run_id="", task_name="", status="preview", 
                     msg = f"缺少必填变量 {var.name}"
                     errors.append(msg)
                     diagnostics.append(
-                        {"name": var.name, "kind": var.kind, "status": "missing", "value": None, "message": msg}
+                        {
+                            "name": var.name,
+                            "kind": var.kind,
+                            "status": "missing",
+                            "value": None,
+                            "message": msg,
+                        }
                     )
                 else:
                     diagnostics.append(
@@ -625,7 +655,9 @@ def render_template(spec, result, *, run_id="", task_name="", status="preview", 
     if payload_bytes > 18000:
         warnings.append("模板变量负载已超过 18 KB，若发往自定义群机器人 Webhook（上限 20 KB）请适当精简")
     if strict and errors:
-        raise Problem("CARD_TEMPLATE_BINDING_INVALID", "CardKit 模板变量绑定校验失败：" + "；".join(errors[:3]))
+        raise Problem(
+            "CARD_TEMPLATE_BINDING_INVALID", "CardKit 模板变量绑定校验失败：" + "；".join(errors[:3])
+        )
 
     return {
         "spec": spec.model_dump(),
@@ -637,7 +669,6 @@ def render_template(spec, result, *, run_id="", task_name="", status="preview", 
         "warnings": warnings,
         "payload_bytes": payload_bytes,
     }
-
 
 
 def freeze_card_specs(db, definition):
@@ -805,7 +836,6 @@ class Cards:
 
         revision = await self.store.write(save)
         return await self.get(design_id, revision)
-
 
     async def list_templates(self):
         rows = await self.store.read(

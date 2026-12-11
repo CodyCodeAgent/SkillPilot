@@ -40,6 +40,12 @@ elif args[:2]==['im','+chat-list']:
     rows=[{'chat_id':'oc_third','name':'第三个通知群'}] if '--page-token' in args else [{'chat_id':'oc_test_group','name':'通知联调测试群'},{'chat_id':'oc_daily_group','name':'业务日报群'}]
     page={'chats':rows,'has_more':'--page-token' not in args,'page_token':'next' if '--page-token' not in args else ''}
     emit({'ok':True,'data':state.get('group_page',page)})
+elif args[:3]==['im','chat.members','get']:
+    params=json.loads(args[args.index('--params')+1]);assert params['member_id_type']=='open_id'
+    (root/'last-member-query.json').write_text(json.dumps(sys.argv[1:]))
+    if state.get('members_denied'):emit({'ok':False,'error':{'code':99991672}});raise SystemExit(1)
+    page={'items':[{'member_id':'ou_second','name':'第二位负责人'}],'has_more':False} if params.get('page_token') else {'items':[{'member_id':'ou_reviewer','name':'复核负责人'},{'member_id':'ou_engineer','name':'数据负责人'}],'has_more':True,'page_token':'members-next'}
+    emit({'ok':True,'data':state.get('member_page',page)})
 elif args[:3]==['auth','login','--scope']:
     emit({'device_code':'synthetic-device-secret','verification_url':'https://accounts.feishu.cn/oauth/test?opaque=abc%2Bdef','expires_in':300,'access_token':'not-returned'})
 elif args[:3]==['auth','login','--device-code']:

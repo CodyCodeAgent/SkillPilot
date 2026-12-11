@@ -135,12 +135,12 @@ export function SkillLibrary({
               </div>
             )}
             <div className="tool-pills">
-              {s.manifest.allowed_tools.slice(0, 4).map((t: string) => (
+              {s.manifest.allowed_tools.slice(0, 2).map((t: string) => (
                 <span key={t}>{toolNames[t] || t}</span>
               ))}
             </div>
             <div className="card-actions">
-              <Button onClick={() => onCreateTask(s)}>
+              <Button className="skill-create-task" onClick={() => onCreateTask(s)}>
                 用此 Skill 创建任务
                 <ArrowRight size={14} />
               </Button>

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import importlib.util
 import json
@@ -26,8 +27,58 @@ def task_row(db, task_id: str) -> dict:
 def task_view(row: dict) -> dict:
     value = {k: v for k, v in row.items() if k not in {"definition_json", "webhook_hash"}}
     value["definition"] = json.loads(row["definition_json"])
+    from .notification_rules import canonical_action
+
+    value["definition"]["actions"] = [
+        canonical_action(a) if a.get("mention_rules") and not a.get("watch_rules") else a
+        for a in value["definition"]["actions"]
+    ]
     value["enabled"] = bool(row["enabled"])
     value["webhook_configured"] = bool(row.get("webhook_hash"))
+    return value
+
+
+def task_overview(db, row: dict) -> dict:
+    value = task_view(row)
+    last = db.execute(
+        "SELECT id,status,mode,created_at,started_at,finished_at FROM runs "
+        "WHERE automation_id=? ORDER BY created_at DESC,id DESC LIMIT 1",
+        (row["id"],),
+    ).fetchone()
+    value["latest_run"] = dict(last) if last else None
+    formal = db.execute(
+        "SELECT id,status,definition_json FROM runs WHERE automation_id=? AND mode='execute' "
+        "ORDER BY created_at DESC,id DESC LIMIT 1",
+        (row["id"],),
+    ).fetchone()
+    value["notification_summary"] = None
+    if formal:
+        counts = dict(
+            db.execute(
+                "SELECT status,count(*) FROM outbox WHERE run_id=? GROUP BY status", (formal["id"],)
+            ).fetchall()
+        )
+        value["notification_summary"] = {
+            "run_id": formal["id"],
+            "run_status": formal["status"],
+            "counts": counts,
+            "has_targets": any(a.get("target_id") for a in json.loads(formal["definition_json"])["actions"]),
+        }
+    source = db.execute(
+        "SELECT legacy_id,source_path,imported_at,history_count FROM legacy_imports WHERE task_id=?",
+        (row["id"],),
+    ).fetchone()
+    value["source"] = (
+        {
+            "kind": "cody_legacy",
+            "legacy_id": source["legacy_id"],
+            "path": source["source_path"],
+            "imported_at": source["imported_at"],
+            "history_count": source["history_count"],
+        }
+        if source
+        else {"kind": "skillpilot"}
+    )
     return value
 
 
@@ -82,6 +133,18 @@ class Automations:
                 if target["kind"] != action["kind"]:
                     raise Problem("CONNECTION_KIND", "动作与发送目标类型不一致")
                 action["target_revision"] = target["revision"]
+                if action.get("watch_rules"):
+                    app_id = target["config"].get("app_id")
+                    for person in [
+                        *action["watchers"],
+                        *(p for r in action["watch_rules"] for p in r["watchers"]),
+                    ]:
+                        if person.get("app_id") and person["app_id"] != app_id:
+                            raise Problem(
+                                "WATCHER_SCOPE_CHANGED", "关注人属于其他发送应用，请从当前群重新校验选择"
+                            )
+                        person["app_id"] = app_id
+
             if action.get("card_mode") == "design":
                 from .cards import Cards
 
@@ -100,11 +163,23 @@ class Automations:
                 if tmpl["skill_name"] != value["skill_name"]:
                     raise Problem("CARD_SKILL_MISMATCH", "CardKit 模板绑定不属于当前 Skill，请重新选择")
                 tref["revision"] = tmpl["revision"]
+                if action.get("watch_rules") and not tmpl["spec"].get("mention_var"):
+                    raise Problem(
+                        "WATCH_TEMPLATE_UNSUPPORTED",
+                        "官方模板未声明 mention_var，请改用原生卡片或补充提及变量",
+                    )
 
         return value
 
-    async def save(self, definition: TaskDefinition, task_id: str | None = None, expected: int | None = None):
-        value = await self.resolve(definition)
+    async def save(
+        self,
+        definition: TaskDefinition,
+        task_id: str | None = None,
+        expected: int | None = None,
+        *,
+        _resolved: dict | None = None,
+    ):
+        value = await self.resolve(definition) if _resolved is None else _resolved
         task_id = task_id or new_id("task")
 
         def save(db):
@@ -169,7 +244,19 @@ class Automations:
         return await self.get(task_id)
 
     async def get(self, task_id):
-        return task_view(await self.store.read(lambda db: task_row(db, task_id)))
+        return await self.store.read(lambda db: task_overview(db, task_row(db, task_id)))
+
+    async def set_enabled(self, task_id: str, enabled: bool, expected: int):
+        current = await self.get(task_id)
+        if current["current_revision"] != expected:
+            raise Problem("REVISION_CONFLICT", "任务已更新，请刷新后重试", 409)
+        if current["enabled"] == enabled:
+            return current
+        value = {**current["definition"], "enabled": enabled}
+        # Stopping a task must remain possible even when its old dependencies are unavailable.
+        return await self.save(
+            TaskDefinition.model_validate(value), task_id, expected, _resolved=value if not enabled else None
+        )
 
     async def list(self):
         def fetch(db):
@@ -179,7 +266,7 @@ class Automations:
                     "SELECT id FROM automations WHERE deleted_at IS NULL ORDER BY created_at DESC"
                 )
             ]
-            return [task_view(task_row(db, task_id)) for task_id in ids]
+            return [task_overview(db, task_row(db, task_id)) for task_id in ids]
 
         return await self.store.read(fetch)
 
@@ -338,24 +425,270 @@ class Automations:
 
         return await self.store.write(cancel)
 
+    async def watch_baseline(self, run):
+        row = await self.store.read(
+            lambda db: db.execute(
+                "SELECT id,result_json FROM runs WHERE automation_id=? AND id!=? AND status='completed' AND mode='execute' "
+                "AND (created_at<? OR created_at=? AND rowid<(SELECT rowid FROM runs WHERE id=?)) "
+                "ORDER BY created_at DESC,rowid DESC LIMIT 1",
+                (run["automation_id"], run["id"], run["created_at"], run["created_at"], run["id"]),
+            ).fetchone()
+        )
+        return (
+            {"id": row["id"], "result": json.loads(row["result_json"]) if row["result_json"] else None}
+            if row
+            else None
+        )
+
+    async def watch_prepare(self, value, run, result, lifecycle=None, run_semantic=True):
+        from .notification_rules import canonical_action, evaluate_watch
+
+        baseline = await self.watch_baseline(run)
+        value["actions"] = [canonical_action(a) for a in value["actions"]]
+
+        async def assess(action):
+            semantic = {}
+            semantic_rules = [r for r in action["watch_rules"] if r["enabled"] and r["kind"] == "semantic"]
+            if semantic_rules and run_semantic and getattr(self, "watch_drafts", None):
+                answers = await asyncio.gather(
+                    *(self.watch_drafts.semantic(r, result, value) for r in semantic_rules)
+                )
+                semantic = dict(zip((r["id"] for r in semantic_rules), answers))
+            return action["id"], evaluate_watch(action, result, baseline, lifecycle, semantic)
+
+        entries = await asyncio.gather(*(assess(a) for a in value["actions"] if a.get("watch_rules")))
+        targets = {}
+        for action in value["actions"]:
+            if action.get("watch_rules") and action.get("target_id"):
+                try:
+                    target = await self.vault.get(action["target_id"], action.get("target_revision"))
+                except Problem:
+                    targets[action["id"]] = {
+                        "id": action["target_id"],
+                        "revision": action.get("target_revision"),
+                        "name": "发送目标暂不可用",
+                        "config": {},
+                    }
+                    continue
+                targets[action["id"]] = {
+                    "id": target["id"],
+                    "revision": target["revision"],
+                    "name": target["name"],
+                    "kind": target["kind"],
+                    "config": {
+                        k: v
+                        for k, v in target["config"].items()
+                        if k in {"bot_name", "app_id", "chat_id", "chat_name"}
+                    },
+                }
+        return dict(entries), baseline, targets
+
+    def watch_commit(
+        self,
+        db,
+        run,
+        value,
+        action,
+        raw,
+        baseline,
+        targets,
+        result,
+        context,
+        payload,
+        preview,
+        stamp,
+        fresh_events,
+        card_preview=None,
+        lifecycle=None,
+    ):
+        from .delivery import card
+        from .notification_rules import filter_cooldowns
+
+        evaluation, updates = None, []
+        active = any(r.get("enabled", True) for r in action.get("watch_rules", []))
+        if raw is not None:
+            cooldowns = {
+                (r["rule_id"], r["dedup_key"]): r["last_notified_at"]
+                for r in db.execute(
+                    "SELECT rule_id,dedup_key,last_notified_at FROM watch_cooldowns WHERE automation_id=? AND action_id=?",
+                    (run["automation_id"], action["id"]),
+                )
+            }
+            evaluation, updates = filter_cooldowns(raw, action, result, cooldowns, stamp, baseline)
+        should_send = (
+            evaluation["should_send_card"]
+            if active
+            else (not lifecycle and (action["when"] == "always" or bool(fresh_events)))
+        )
+        if action.get("mention_rules") and action["when"] == "on_event" and not fresh_events:
+            should_send = False
+        if (
+            lifecycle
+            and lifecycle["status"] == "cancelled"
+            and not any(
+                r["enabled"] and r["kind"] == "run_status" and "cancelled" in r["run_statuses"]
+                for r in action.get("watch_rules", [])
+            )
+        ):
+            should_send = False
+        if lifecycle and not active:
+            should_send = False
+        if evaluation is not None:
+            evaluation["should_send_card"] = bool(should_send)
+            if not should_send and not evaluation.get("suppressed_reason"):
+                evaluation["suppressed_reason"] = (
+                    "cancelled_not_watched"
+                    if lifecycle and lifecycle["status"] == "cancelled"
+                    else "legacy_notification_condition"
+                )
+            context.setdefault("watch_evaluations", {})[action["id"]] = evaluation
+            context.setdefault("mention_evaluations", {})[action["id"]] = {
+                "mentions": evaluation["mentions"],
+                "rules": [
+                    {
+                        "id": r["id"],
+                        "name": r["name"],
+                        "enabled": r["enabled"],
+                        "matched": r["verdict"] == "triggered",
+                        "conditions": r["evidence"],
+                        "people": r["resolved_watchers"],
+                    }
+                    for r in evaluation["rules"]
+                ],
+            }
+            payload.update(
+                mentions=evaluation["mentions"],
+                watch_evaluation=evaluation,
+                mention_evaluation=context["mention_evaluations"][action["id"]],
+            )
+        if card_preview:
+            if card_preview.get("error"):
+                payload["card_error"] = card_preview["error"]
+            elif card_preview.get("feishu_card"):
+                payload["feishu_card"] = card_preview["feishu_card"]
+        payload["mention_var"] = (action.get("_card_template_spec") or {}).get("mention_var")
+        if action["kind"] in {"feishu_app", "feishu_webhook"} and not payload.get("card_error"):
+            try:
+                payload["feishu_card"] = card(payload)
+            except Problem as exc:
+                payload["card_error"] = {"code": exc.code, "message": exc.message}
+        if card_preview and payload.get("feishu_card"):
+            context.setdefault("card_previews", {})[action["id"]] = {
+                **card_preview,
+                "feishu_card": payload["feishu_card"],
+            }
+        snapshot = None
+        if evaluation is not None:
+            snapshot = {
+                "evaluation": evaluation,
+                "target": targets.get(action["id"]),
+                "feishu_card": payload.get("feishu_card"),
+                "card_view": (card_preview or {}).get("view"),
+                "preview": preview,
+                "created_at": stamp,
+                "card_error": payload.get("card_error"),
+                "delivery_id": None,
+                "queued": False,
+            }
+            context.setdefault("watch_snapshots", {})[action["id"]] = snapshot
+        if preview or not should_send:
+            return
+        delivery_id = new_id("delivery")
+        key = hashlib.sha256((run["id"] + ":" + action["id"]).encode()).hexdigest()
+        db.execute(
+            "INSERT INTO outbox(id,run_id,action_id,target_id,target_revision,payload,idempotency_key,status,next_due_ms,created_at) VALUES(?,?,?,?,?,?,?,'pending',?,?)",
+            (
+                delivery_id,
+                run["id"],
+                action["id"],
+                action["target_id"],
+                action["target_revision"],
+                dump(payload),
+                key,
+                stamp,
+                stamp,
+            ),
+        )
+        if snapshot is not None:
+            snapshot.update(delivery_id=delivery_id, queued=True)
+        if not payload.get("card_error"):
+            for rule_id, dedup_key, timestamp in updates:
+                db.execute(
+                    "INSERT INTO watch_cooldowns VALUES(?,?,?,?,?,?) ON CONFLICT(automation_id,action_id,rule_id,dedup_key) DO UPDATE SET last_notified_at=excluded.last_notified_at,last_run_id=excluded.last_run_id",
+                    (run["automation_id"], action["id"], rule_id, dedup_key, timestamp, run["id"]),
+                )
+        for item in fresh_events:
+            db.execute(
+                "INSERT INTO event_consumptions VALUES(?,?,?,?,?,?)",
+                (
+                    run["automation_id"],
+                    run["state_epoch"],
+                    action["id"],
+                    action["target_id"],
+                    item["id"],
+                    delivery_id,
+                ),
+            )
+
     async def fail(self, run, code: str, message: str):
+        from .notification_rules import evaluate_watch, system_failure_payload
+
+        value = json.loads(run["definition_json"])
+        message = await self.vault.redact(message)
+        current = await self.store.read(
+            lambda db: db.execute("SELECT status FROM runs WHERE id=?", (run["id"],)).fetchone()
+        )
+        status = (
+            "cancelled"
+            if current and current["status"] == "cancelling" or code == "CANCELLED"
+            else "timeout"
+            if code == "RUN_TIMEOUT"
+            else "failed"
+        )
+        lifecycle = {"status": status, "error_code": code, "error_message": message, "stage": "Agent 执行"}
+        context = json.loads(run["context_json"])
+        raw, baseline, targets = await self.watch_prepare(value, run, None, lifecycle, run_semantic=False)
+
         def fail(db):
             current = db.execute(
                 "SELECT status,execution_token FROM runs WHERE id=?", (run["id"],)
             ).fetchone()
-            if current["execution_token"] != run["execution_token"] or current["status"] not in {
-                "running",
-                "cancelling",
-            }:
+            if (
+                not current
+                or current["execution_token"] != run["execution_token"]
+                or current["status"] not in {"running", "cancelling"}
+            ):
                 return
-            status = "cancelled" if current["status"] == "cancelling" or code == "CANCELLED" else "failed"
-            error = dump({"code": code, "message": message})
+            actual = "cancelled" if current["status"] == "cancelling" or code == "CANCELLED" else "failed"
+            life = {**lifecycle, "status": "cancelled" if actual == "cancelled" else lifecycle["status"]}
+            stamp = now_ms()
+            for action in value["actions"]:
+                if action.get("watch_rules"):
+                    payload = system_failure_payload(value["name"], run["id"], life)
+                    self.watch_commit(
+                        db,
+                        run,
+                        value,
+                        action,
+                        evaluate_watch(action, None, baseline, life),
+                        baseline,
+                        targets,
+                        None,
+                        context,
+                        payload,
+                        run["mode"] == "preview",
+                        stamp,
+                        [],
+                        lifecycle=life,
+                    )
+            if context.get("watch_evaluations"):
+                event(db, run["id"], "watch.evaluated", {"actions": context["watch_evaluations"]})
             db.execute(
-                "UPDATE runs SET status=?,error=?,finished_at=?,pid=NULL,pid_start=NULL WHERE id=?",
-                (status, error, now_ms(), run["id"]),
+                "UPDATE runs SET status=?,error=?,context_json=?,finished_at=?,pid=NULL,pid_start=NULL WHERE id=?",
+                (actual, dump({"code": code, "message": message}), dump(context), stamp, run["id"]),
             )
             db.execute("UPDATE automations SET active_run_id=NULL WHERE active_run_id=?", (run["id"],))
-            event(db, run["id"], status, {"code": code, "message": message})
+            event(db, run["id"], actual, {"code": code, "message": message})
 
         await self.store.write(fail)
 
@@ -411,6 +744,7 @@ class Automations:
                 }
             except Problem as error:
                 previews[action["id"]] = {"error": {"code": error.code, "message": error.message}}
+        raw, baseline, targets = await self.watch_prepare(value, run, result.model_dump())
         context["card_previews"] = previews
 
         def complete(db):
@@ -442,8 +776,6 @@ class Automations:
                         ),
                     )
                     continue
-                if preview:
-                    continue
                 events = [
                     e.model_dump()
                     for e in result.events
@@ -463,8 +795,6 @@ class Automations:
                         ),
                     ).fetchone()
                 ]
-                if action["when"] == "on_event" and not fresh_events:
-                    continue
                 body = action["template"]
                 for key, content in {
                     "title": result.title,
@@ -473,7 +803,6 @@ class Automations:
                     "source_time": str(result.data.get("source_time", "Skill 未提供")),
                 }.items():
                     body = body.replace("{{" + key + "}}", content)
-                delivery_id = new_id("delivery")
                 payload = {
                     "kind": action["kind"],
                     "task_name": value["name"],
@@ -485,40 +814,24 @@ class Automations:
                     "warnings": result.warnings,
                     "run_id": run["id"],
                 }
-                if action["id"] in previews:
-                    card_preview = previews[action["id"]]
-                    if card_preview.get("error"):
-                        payload["card_error"] = card_preview["error"]
-                    else:
-                        payload["feishu_card"] = card_preview["feishu_card"]
-                key = hashlib.sha256((run["id"] + ":" + action["id"]).encode()).hexdigest()
-                db.execute(
-                    "INSERT INTO outbox(id,run_id,action_id,target_id,target_revision,payload,idempotency_key,status,next_due_ms,created_at) "
-                    "VALUES(?,?,?,?,?,?,?,'pending',?,?)",
-                    (
-                        delivery_id,
-                        run["id"],
-                        action["id"],
-                        action["target_id"],
-                        action["target_revision"],
-                        dump(payload),
-                        key,
-                        stamp,
-                        stamp,
-                    ),
+                self.watch_commit(
+                    db,
+                    run,
+                    value,
+                    action,
+                    raw.get(action["id"]),
+                    baseline,
+                    targets,
+                    result.model_dump(),
+                    context,
+                    payload,
+                    preview,
+                    stamp,
+                    fresh_events,
+                    previews.get(action["id"]),
                 )
-                for e in fresh_events:
-                    db.execute(
-                        "INSERT INTO event_consumptions VALUES(?,?,?,?,?,?)",
-                        (
-                            run["automation_id"],
-                            run["state_epoch"],
-                            action["id"],
-                            action["target_id"],
-                            e["id"],
-                            delivery_id,
-                        ),
-                    )
+            if context.get("watch_evaluations"):
+                event(db, run["id"], "watch.evaluated", {"actions": context["watch_evaluations"]})
             db.execute(
                 "UPDATE runs SET status='completed',context_json=?,result_json=?,finished_at=?,pid=NULL,pid_start=NULL WHERE id=?",
                 (dump(context), result.model_dump_json(), stamp, run["id"]),
@@ -549,7 +862,9 @@ class Automations:
             value["deliveries"] = [
                 dict(d)
                 for d in db.execute(
-                    "SELECT id,target_id,target_revision,status,attempts,receipt,error FROM outbox WHERE run_id=?",
+                    "SELECT o.id,o.target_id,o.target_revision,o.status,o.attempts,o.receipt,o.error,"
+                    "(SELECT MAX(a.created_at) FROM delivery_attempts a WHERE a.delivery_id=o.id AND a.status='sent') AS sent_at "
+                    "FROM outbox o WHERE o.run_id=?",
                     (run_id,),
                 )
             ]

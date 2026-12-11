@@ -19,6 +19,7 @@ from .feishu import Feishu
 from .net import Network
 from .security import Auth, Vault
 from .store import Store, dump, event, now_ms
+from .watch_drafts import WatchDrafts
 
 log = logging.getLogger(__name__)
 DEFAULT_TOOLS = [
@@ -50,6 +51,8 @@ class Runtime:
         self.started = False
         self.cards = Cards(self.store, self.catalog, self.vault)
         self.card_refinements = CardRefinements(self)
+        self.watch_drafts = WatchDrafts(self)
+        self.tasks.watch_drafts = self.watch_drafts
         self._codex_probe = None
         self._codex_checked_at = 0
 
@@ -75,6 +78,7 @@ class Runtime:
             await self.auth.initialize()
             await self.recover()
             await self.card_refinements.recover()
+            await self.watch_drafts.recover()
             self.network = Network(self.settings)
             self.feishu.network = self.network
             self.delivery = Delivery(self.store, self.vault, self.network, self.feishu)
@@ -131,6 +135,7 @@ class Runtime:
         await self.store.write(recover)
 
     async def close(self):
+        await self.watch_drafts.close()
         await self.card_refinements.close()
         self.feishu.pending.clear()
         for task in self.loops:
@@ -230,11 +235,13 @@ class Runtime:
             result, execution = await self.executor.execute(
                 run, skill, context, model, environment, backend=backend, on_progress=progress
             )
-            safe_execution = json.loads(await self.vault.redact(dump(execution)))
-            context["execution"] = safe_execution
-            for tool in [] if safe_execution.get("tools_streamed") else safe_execution.get("tools", []):
-                await self.store.write(lambda db, item=tool: event(db, run["id"], "agent.tool", item))
-            await self.tasks.complete(run, context, result)
+        safe_execution = json.loads(await self.vault.redact(dump(execution)))
+        context["execution"] = safe_execution
+        for tool in [] if safe_execution.get("tools_streamed") else safe_execution.get("tools", []):
+            await self.store.write(lambda db, item=tool: event(db, run["id"], "agent.tool", item))
+        # The Agent has finished. Watch semantics has its own bounded budget and must
+        # not discard the successful business result when that budget expires.
+        await self.tasks.complete(run, context, result)
 
     async def watch_cancel(self, run_id, active):
         while not active.done():

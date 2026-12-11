@@ -1,4 +1,5 @@
 import React, { useEffect, useId, useRef } from "react";
+import { createPortal } from "react-dom";
 import { Bot, Loader2, X } from "lucide-react";
 
 export type Obj = Record<string, any>;
@@ -58,7 +59,7 @@ export function Empty({ icon: Icon = Bot, title, children, action }: any) {
   );
 }
 
-export function Modal({ title, children, onClose, wide = false, footer }: any) {
+export function Modal({ title, children, onClose, wide = false, footer, className = "", overlayClassName = "", headerActions, portal = false }: any) {
   const root = useRef<HTMLElement>(null);
   const close = useRef(onClose);
   close.current = onClose;
@@ -67,6 +68,8 @@ export function Modal({ title, children, onClose, wide = false, footer }: any) {
     const overflow = document.body.style.overflow;
     document.body.style.overflow = "hidden";
     const f = (e: KeyboardEvent) => {
+      const dialogs = document.querySelectorAll('[role="dialog"]');
+      if (dialogs[dialogs.length - 1] !== root.current) return;
       if (e.key === "Escape") close.current();
       if (e.key === "Tab" && root.current) {
         const nodes = Array.from(
@@ -94,29 +97,30 @@ export function Modal({ title, children, onClose, wide = false, footer }: any) {
       previous?.focus();
     };
   }, []);
-  return (
+  const content = (
     <div
-      className="overlay"
+      className={"overlay " + overlayClassName}
       onMouseDown={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
     >
       <section
         ref={root}
-        className={"modal " + (wide ? "wide" : "")}
+        className={"modal " + (wide ? "wide" : "") + " " + className}
         role="dialog"
         aria-modal="true"
         aria-label={title}
       >
         <header>
           <h2>{title}</h2>
-          <button className="icon-button" aria-label="关闭" onClick={onClose}>
+          {headerActions ? <div className="modal-header-actions">{headerActions}</div> : <button type="button" className="icon-button" aria-label="关闭" onClick={onClose}>
             <X size={20} />
-          </button>
+          </button>}
         </header>
         <div className="modal-body">{children}</div>
         {footer && <footer>{footer}</footer>}
       </section>
     </div>
   );
+  return portal ? createPortal(content, document.body) : content;
 }

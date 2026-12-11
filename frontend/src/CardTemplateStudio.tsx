@@ -1,3 +1,4 @@
+import { TaskReturnLink } from "./taskDrafts";
 import React, { useEffect, useId, useState } from "react";
 import {
   Check,
@@ -78,9 +79,12 @@ export function CardTemplateStudio({
   onModeChange: (mode: "local" | "template") => void;
   onSaved: () => void;
 }) {
-  const [skillName, setSkillName] = useState(
-    initialSkill || skills[0]?.name || "",
-  );
+  function initialSelection() {
+    const requested = new URLSearchParams(window.location.hash.split("?")[1] || "").get("skill");
+    const selected = initialSkill || requested;
+    return skills.some(skill => skill.name === selected) ? selected! : skills[0]?.name || "";
+  }
+  const [skillName, setSkillName] = useState(initialSelection);
   const [templates, setTemplates] = useState<Obj[]>([]);
   const [sources, setSources] = useState<Obj[]>([]);
   const [source, setSource] = useState("");
@@ -193,6 +197,10 @@ export function CardTemplateStudio({
   }, [skillName]);
 
   useEffect(() => {
+    if (!skillName && skills.length) setSkillName(initialSelection());
+  }, [skills, initialSkill, skillName]);
+
+  useEffect(() => {
     if (!testTarget && feishuTargets[0]) setTestTarget(feishuTargets[0].id);
   }, [targets.length]);
 
@@ -290,6 +298,7 @@ export function CardTemplateStudio({
 
   return (
     <div className="card-designer">
+      <TaskReturnLink dirty={dirty && !!spec.template_id} />
       <header className="card-designer-toolbar studio-heading">
         <div className="studio-heading-main">
           <div className="studio-heading-title">
@@ -379,91 +388,14 @@ export function CardTemplateStudio({
         </p>
       )}
 
+      <section className="template-context-toolbar" aria-label="模板设计上下文">
+        <Field label="选择 Skill"><select value={skillName} onChange={event=>setSkillName(event.target.value)}>{skills.map(skill=><option key={skill.name} value={skill.name}>{skill.manifest.display_name}</option>)}</select></Field>
+        <Field label="已保存模板绑定"><select aria-label="已保存模板绑定" value={selectedId} onChange={event=>loadSavedTemplate(event.target.value)}><option value="">新建模板绑定</option>{skillTemplates.map(template=><option key={template.id} value={template.id}>{template.name} · r{template.revision}</option>)}</select></Field>
+        <Field label="预览数据来源"><select value={source} onChange={event=>{setSource(event.target.value);refreshPreview(spec,event.target.value);}}><option value="">Skill 空白占位</option>{sources.map(item=><option key={item.id} value={item.id}>{item.task_name} · {item.title}</option>)}<option value="sample">手工样例 JSON</option></select></Field>
+        <button type="button" className="text-button" onClick={()=>setTestOpen(!testOpen)}>{testOpen?"收起测试发送":"选择通知目标并测试"}</button>
+        {source==="sample"&&<details className="template-sample-context"><summary>编辑样例 JSON</summary><textarea aria-label="模板样例结果 JSON" className="code" rows={5} value={sample} onChange={event=>setSample(event.target.value)} /></details>}
+      </section>
       <div className="card-builder-grid template-builder-grid">
-        <section className="card-properties" aria-label="模板上下文">
-          <div className="studio-outline-heading">
-            <strong>设计上下文</strong>
-            <span>CardKit</span>
-          </div>
-          <div className="studio-outline-view">
-            <div className="card-source-controls">
-              <Field label="选择 Skill">
-                <select
-                  value={skillName}
-                  onChange={(e) => setSkillName(e.target.value)}
-                >
-                  {skills.map((s) => (
-                    <option key={s.name} value={s.name}>
-                      {s.manifest.display_name}
-                    </option>
-                  ))}
-                </select>
-              </Field>
-
-              <Field label="已保存模板绑定">
-                <select
-                  value={selectedId}
-                  onChange={(e) => loadSavedTemplate(e.target.value)}
-                >
-                  <option value="">新建模板绑定</option>
-                  {skillTemplates.map((t) => (
-                    <option key={t.id} value={t.id}>
-                      {t.name} · r{t.revision}
-                    </option>
-                  ))}
-                </select>
-              </Field>
-
-              <Field label="预览数据来源">
-                <select
-                  value={source}
-                  onChange={(e) => {
-                    const next = e.target.value;
-                    setSource(next);
-                    refreshPreview(spec, next);
-                  }}
-                >
-                  <option value="">Skill 空白占位</option>
-                  {sources.map((item) => (
-                    <option key={item.id} value={item.id}>
-                      {item.task_name} · {item.title}
-                    </option>
-                  ))}
-                  <option value="sample">手工样例 JSON</option>
-                </select>
-              </Field>
-
-              {source === "sample" && (
-                <Field label="样例结果 JSON">
-                  <textarea
-                    className="code"
-                    rows={8}
-                    value={sample}
-                    onChange={(e) => setSample(e.target.value)}
-                  />
-                </Field>
-              )}
-            </div>
-
-            <div className="studio-target-context">
-              <span>测试通知目标</span>
-              <strong>
-                {testTarget
-                  ? destinationLabel(
-                      feishuTargets.find((item) => item.id === testTarget),
-                    )
-                  : "尚未选择"}
-              </strong>
-              <button
-                className="text-button"
-                onClick={() => setTestOpen((x) => !x)}
-              >
-                {testOpen ? "收起测试发送" : "选择通知目标并测试"}
-              </button>
-            </div>
-          </div>
-        </section>
-
         <section className="template-editor-pane" aria-label="官方模板参数与变量映射">
           <div className="template-boundary-banner">
             <CircleAlert size={16} />
@@ -524,6 +456,19 @@ export function CardTemplateStudio({
                 />
               </Field>
             </div>
+            <Field
+              label="关注提醒变量 (mention_var，可选)"
+              hint="在官方模板顶部放置同名 Markdown 变量，平台将把「关注提醒 @关注人」写入此变量；未声明时不能用于关注规则。"
+            >
+              <input
+                aria-label="CardKit 关注提醒变量"
+                value={spec.mention_var || ""}
+                maxLength={80}
+                pattern="[A-Za-z_][A-Za-z0-9_]{0,79}"
+                placeholder="例如 watch_mentions"
+                onChange={(e) => updateSpec({ ...spec, mention_var: e.target.value || null })}
+              />
+            </Field>
           </div>
 
           <div className="template-vars-header">

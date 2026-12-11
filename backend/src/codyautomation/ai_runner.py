@@ -113,6 +113,14 @@ async def execute(envelope):
             + "最终仅返回 SkillResult JSON；完整 CardSpec 放在 presentation，body 简述修改，data={}，events=[]，state=null。"
         )
         prompt = json.dumps(context["design_request"], ensure_ascii=False)
+    if envelope.get("purpose") in {"watch_compile", "watch_semantic"}:
+        allowed.clear()
+        environment["mcp_servers"] = []
+        builder.system_prompt(
+            envelope["instructions"]
+            + "最终仅返回 SkillResult JSON；判断或候选放在 data，events=[]，state=null，presentation=null。禁止调用工具或读取文件。"
+        )
+        prompt = json.dumps(context["watch_request"], ensure_ascii=False)
     async with builder.build() as client:
         if environment.get("mcp_servers"):
             await client.start_mcp()

@@ -15,10 +15,16 @@ from .store import Store, audit, dump, now_ms
 
 
 def card(payload):
+    from .notification_rules import mention_rule_names, with_mentions
+
+    rule_names = mention_rule_names(payload.get("watch_evaluation"))
+
     if payload.get("card_error"):
         raise Problem("CARD_RENDER_FAILED", payload["card_error"]["message"])
     if payload.get("feishu_card"):
-        return payload["feishu_card"]
+        return with_mentions(
+            payload["feishu_card"], payload.get("mentions", []), payload.get("mention_var"), rule_names
+        )
     body = payload["body"]
     if payload.get("warnings"):
         body = "**数据提示**\n" + "\n".join(payload["warnings"]) + "\n\n" + body
@@ -41,14 +47,18 @@ def card(payload):
         {"tag": "markdown", "content": body},
         {"tag": "note", "elements": [{"tag": "plain_text", "content": "运行编号：" + payload["run_id"]}]},
     ]
-    return {
-        "config": {"wide_screen_mode": True},
-        "header": {
-            "title": {"tag": "plain_text", "content": payload["title"]},
-            "template": "green" if payload.get("status") == "completed" else "turquoise",
+    return with_mentions(
+        {
+            "config": {"wide_screen_mode": True},
+            "header": {
+                "title": {"tag": "plain_text", "content": payload["title"]},
+                "template": "green" if payload.get("status") == "completed" else "turquoise",
+            },
+            "elements": elements,
         },
-        "elements": elements,
-    }
+        payload.get("mentions", []),
+        rule_names=rule_names,
+    )
 
 
 class Delivery:

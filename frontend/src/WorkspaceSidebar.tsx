@@ -22,10 +22,6 @@ const navGroups: Array<{
   items: Array<[string, string]>;
 }> = [
   {
-    label: "开始",
-    items: [["system", "系统说明"]],
-  },
-  {
     label: "工作台",
     items: [
       ["tasks", "自动化任务"],
@@ -33,7 +29,7 @@ const navGroups: Array<{
     ],
   },
   {
-    label: "资产与编排",
+    label: "资产",
     items: [
       ["skills", "Skill 库"],
       ["cards", "卡片设计"],
@@ -45,6 +41,10 @@ const navGroups: Array<{
       ["targets", "通知渠道"],
       ["settings", "工作区与引擎"],
     ],
+  },
+  {
+    label: "帮助",
+    items: [["system", "系统说明"]],
   },
 ];
 
@@ -66,6 +66,8 @@ export function WorkspaceSidebar({
   onToggleCollapse,
   onNavigate,
   onLogout,
+  connectionState,
+  lastSyncedAt,
 }: {
   page: string;
   username: string;
@@ -74,6 +76,8 @@ export function WorkspaceSidebar({
   onToggleCollapse: () => void;
   onNavigate: (page: string) => void;
   onLogout: () => void;
+  connectionState: string;
+  lastSyncedAt: number | null;
 }) {
   const account = useRef<HTMLDetailsElement>(null);
 
@@ -165,7 +169,7 @@ export function WorkspaceSidebar({
             </span>
             {!collapsed && (
               <>
-                <span className="workspace-account-name">{username || "—"}</span>
+                <span className="workspace-account-name"><strong>{username || "—"}</strong><small>{connectionState === "online" && settings.runtime?.ready ? "服务已就绪" : connectionState === "offline" ? "连接已断开" : "正在同步"}</small></span>
                 <ChevronDown size={13} />
               </>
             )}
@@ -179,11 +183,13 @@ export function WorkspaceSidebar({
             </div>
             <div className="workspace-service">
               <span
-                className={"service-dot " + (settings.runtime?.ready ? "on" : "")}
+                className={"service-dot " + (connectionState === "online" && settings.runtime?.ready ? "on" : "")}
               />
-              {settings.runtime?.ready ? "服务运行中" : "正在检查服务"}
+              {connectionState === "offline" ? "连接已断开" : connectionState === "degraded" ? "同步不完整" : connectionState === "checking" ? "正在连接" : settings.runtime?.ready ? "服务运行中" : "后台尚未就绪"}
               <small>v{settings.version || "0.1.0"}</small>
             </div>
+            <div className="account-instance"><span>{settings.instance?.name || "当前实例"}</span><small>{settings.instance?.build || ""}</small><small>{lastSyncedAt ? "最后同步 " + new Date(lastSyncedAt).toLocaleTimeString("zh-CN", { hour12: false }) : "尚未完成同步"}</small></div>
+            {settings.instance?.data_directory && <details className="account-data-location"><summary>实例与数据位置</summary><code>{settings.instance.data_directory}</code></details>}
             <button onClick={onLogout}>
               <LogOut size={15} />
               退出登录
