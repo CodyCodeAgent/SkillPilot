@@ -106,6 +106,8 @@ class Automations:
                 raise Problem("CONNECTION_KIND", "运行引擎引用的配置类型不正确")
             ref["revision"] = engine["revision"]
             value["executor"] = engine["config"].get("backend", "codex")
+        if value["codex_sandbox"] == "danger-full-access" and value["executor"] != "codex":
+            raise Problem("INVALID_SANDBOX", "关闭沙箱仅支持 Codex CLI", 422)
         if value["executor"] != "cody":
             value["model_ref"] = None
         if value["enabled"] and value["executor"] == "cody":

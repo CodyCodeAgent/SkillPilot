@@ -31,9 +31,13 @@ async def execute(envelope):
     schema = folder / "codex-output-schema.json"
     output = folder / "codex-result.json"
     schema.write_text(json.dumps(output_schema()))
+    purpose = envelope.get("purpose")
     sandbox = environment.get("codex_sandbox", "read-only")
-    if sandbox not in {"read-only", "workspace-write"}:
-        raise Problem("INVALID_SANDBOX", "Codex 仅支持只读或工作目录可写模式")
+    supported = {"read-only", "workspace-write"}
+    if backend == "codex" and purpose is None:
+        supported.add("danger-full-access")
+    if sandbox not in supported:
+        raise Problem("INVALID_SANDBOX", f"{name} 不支持本次运行所选的执行权限")
     args = [
         executable,
         *(["--no-daemon"] if backend == "codex" else []),
