@@ -31,7 +31,6 @@ if args==['login','status']:
 assert '--dangerously-bypass-approvals-and-sandbox' not in args
 assert args[args.index('-a')+1]=='never'
 assert '--json' in args and '--ephemeral' in args
-assert args[args.index('--sandbox')+1] in ['read-only','workspace-write']
 assert 'OPENAI_API_KEY' not in os.environ and 'CODEX_API_KEY' not in os.environ
 prompt=json.load(sys.stdin)
 assert Path(prompt['skill_file']).read_text().startswith('---')
@@ -41,6 +40,7 @@ assert context['inputs']==prompt['inputs']
 assert context_path.stat().st_mode & 0o777 == 0o600
 assert 'sources' not in prompt
 cwd=Path(args[args.index('--cd')+1])
+assert args[args.index('--sandbox')+1] == (cwd/'sandbox.txt').read_text()
 schema=json.loads(Path(args[args.index('--output-schema')+1]).read_text())
 assert schema['additionalProperties'] is False
 print(json.dumps({'type':'thread.started','thread_id':'controlled-thread'}),flush=True)
@@ -69,10 +69,11 @@ Path(args[args.index('--output-last-message')+1]).write_text(json.dumps(result))
     return binary
 
 
-async def setup_cli(runtime, binary, root, mode="normal"):
+async def setup_cli(runtime, binary, root, mode="normal", sandbox="read-only"):
     workspace = root / "business workspace"
     workspace.mkdir(exist_ok=True)
     (workspace / "records.json").write_text(json.dumps([1, 2, 3]))
+    (workspace / "sandbox.txt").write_text(sandbox)
     home = root / "codex login"
     home.mkdir(exist_ok=True)
     engine = await runtime.vault.save(
@@ -91,6 +92,7 @@ async def setup_cli(runtime, binary, root, mode="normal"):
         TaskDefinition(
             name="Codex 无 Key 任务",
             skill_name="workspace-brief",
+            codex_sandbox=sandbox,
             engine_ref={"id": engine["id"]},
             environment_ref={"id": profile["id"]},
             enabled=True,
@@ -99,8 +101,9 @@ async def setup_cli(runtime, binary, root, mode="normal"):
     return task, workspace, home
 
 
-async def test_codex_runs_pinned_skill_without_sdk_or_api_key(runtime, fake_cli, tmp_path, monkeypatch):
-    task, workspace, home = await setup_cli(runtime, fake_cli, tmp_path)
+@pytest.mark.parametrize("sandbox", ["read-only", "danger-full-access"])
+async def test_codex_runs_pinned_skill_without_sdk_or_api_key(runtime, fake_cli, tmp_path, monkeypatch, sandbox):
+    task, workspace, home = await setup_cli(runtime, fake_cli, tmp_path, sandbox=sandbox)
     (workspace / "records.json").write_text(json.dumps([1, 2, 3, 4, 5]))
     monkeypatch.setenv("OPENAI_API_KEY", "must-not-reach-child")
     monkeypatch.setattr("codyautomation.runtime.importlib.util.find_spec", lambda name: None)
@@ -111,6 +114,7 @@ async def test_codex_runs_pinned_skill_without_sdk_or_api_key(runtime, fake_cli,
     assert saved["status"] == "completed" and saved["result"]["data"]["total"] == 5
     assert saved["result"]["data"]["auth_home"] == str(home)
     assert saved["context"]["execution"]["adapter"] == "codex-cli"
+    assert saved["context"]["execution"]["sandbox"] == sandbox
     assert saved["context"]["execution"]["tools"][0]["tool"] == "codex.command_execution"
     assert saved["definition"]["model_ref"] is None
     assert saved["definition"]["engine_ref"]["revision"] == 1

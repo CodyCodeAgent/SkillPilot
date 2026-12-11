@@ -181,18 +181,27 @@ def test_workspace_and_engine_are_independent_and_codex_needs_no_model(tmp_path)
         assert admitted.status_code == 202, admitted.text
         detail = client.get("/api/v1/runs/" + admitted.json()["run_id"]).json()
         assert detail["definition"]["engine_ref"]["id"] != detail["definition"]["environment_ref"]["id"]
-        assert (
-            client.post(
-                "/api/v1/automations",
-                json={
-                    "name": "禁止扩大权限",
-                    "skill_name": "workspace-brief",
-                    "executor": "codex",
-                    "codex_sandbox": "danger-full-access",
-                },
-            ).status_code
-            == 422
+        explicit_task = client.post(
+            "/api/v1/automations",
+            json={
+                "name": "Codex 显式配置权限",
+                "skill_name": "workspace-brief",
+                "engine_ref": {"id": engine["id"]},
+                "codex_sandbox": "danger-full-access",
+            },
         )
+        assert explicit_task.status_code == 201, explicit_task.text
+        assert explicit_task.json()["definition"]["codex_sandbox"] == "danger-full-access"
+        denied = client.post(
+            "/api/v1/automations",
+            json={
+                "name": "不支持该配置的引擎",
+                "skill_name": "workspace-brief",
+                "executor": "gemini",
+                "codex_sandbox": "danger-full-access",
+            },
+        )
+        assert denied.status_code == 422 and denied.json()["error"]["code"] == "INVALID_SANDBOX"
 
 
 def test_engine_probe_uses_chosen_login_directory(tmp_path, monkeypatch):

@@ -28,6 +28,8 @@ export function TaskEditor({
   registerExit,
 }: any) {
   const [v, setV] = useState<Obj>(JSON.parse(JSON.stringify(value.definition)));
+  const sandboxLabel = v.codex_sandbox === "danger-full-access" ? "关闭沙箱"
+    : v.codex_sandbox === "workspace-write" ? "工作目录可写" : "只读";
   const [tab, setTab] = useState(watchPreviewSeed ? 2 : value._step ?? 0);
   const [environmentOpen, setEnvironmentOpen] = useState(false);
   const draftId = useRef(value._draftKey || "draft_" + Date.now().toString(36) + Math.random().toString(36).slice(2, 8));
@@ -315,7 +317,7 @@ export function TaskEditor({
               placeholder="例如：使用这个 Skill，整理昨天的业务情况，重点关注需要处理的事项。"
             />
           </Field>
-          <section className="task-environment"><div className="task-environment-summary"><div><Settings size={16} /><strong>{engine?.name || engineNames[v.executor] || "模型 API"} · {v.codex_sandbox === "workspace-write" ? "工作目录可写" : "只读"} · {workspace?.name || "默认工作区"}</strong></div><button type="button" aria-expanded={environmentOpen} onClick={() => setEnvironmentOpen(!environmentOpen)}>修改运行环境<ChevronDown size={14} /></button></div>
+          <section className="task-environment"><div className="task-environment-summary"><div><Settings size={16} /><strong>{engine?.name || engineNames[v.executor] || "模型 API"} · {sandboxLabel} · {workspace?.name || "默认工作区"}</strong></div><button type="button" aria-expanded={environmentOpen} onClick={() => setEnvironmentOpen(!environmentOpen)}>修改运行环境<ChevronDown size={14} /></button></div>
           <div className="task-environment-fields" data-environment-fields hidden={!environmentOpen}>
           <Field
             label="运行引擎"
@@ -331,11 +333,12 @@ export function TaskEditor({
                 const engine = connections.find(
                   (c: Obj) => "engine:" + c.id === e.target.value,
                 );
+                const executor = engine ? engine.config.backend || "codex" : e.target.value;
                 setV({
                   ...v,
-                  executor: engine
-                    ? engine.config.backend || "codex"
-                    : e.target.value,
+                  executor,
+                  codex_sandbox: executor !== "codex" && v.codex_sandbox === "danger-full-access"
+                    ? "read-only" : v.codex_sandbox,
                   engine_ref: engine
                     ? { id: engine.id, revision: engine.revision }
                     : null,
@@ -378,6 +381,9 @@ export function TaskEditor({
                   <option value="workspace-write">
                     工作目录可写 · 允许修改该目录中的文件
                   </option>
+                  {v.executor === "codex" && (
+                    <option value="danger-full-access">关闭沙箱 · 以服务账号权限执行</option>
+                  )}
                 </UiSelect>
               </Field>
             </>
