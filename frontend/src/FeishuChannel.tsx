@@ -1,3 +1,4 @@
+import { UiSelect } from "./ui";
 import React, { useEffect, useRef, useState } from "react";
 import { ArrowRight, Bell, Bot, Check, Loader2, LogOut, Plus, QrCode, RefreshCw, UserRound, X } from "lucide-react";
 
@@ -477,7 +478,7 @@ export function FeishuDestinationPicker({
       {bots.length > 0 && (
         <label className="destination-group destination-bot-select">
           选择发送机器人
-          <select
+          <UiSelect
             aria-label="选择发送机器人"
             value={botId}
             onChange={(e) => {
@@ -492,7 +493,7 @@ export function FeishuDestinationPicker({
                 {b.bot_name || b.name} · {b.app_id} ({b.source === "lark_cli" ? "CLI" : "自建应用"})
               </option>
             ))}
-          </select>
+          </UiSelect>
         </label>
       )}
       {loaded && (
@@ -510,14 +511,14 @@ export function FeishuDestinationPicker({
               </label>
               <label className="destination-group">
                 目标群
-                <select aria-label="目标群" value={selected} onChange={(e) => setSelected(e.target.value)}>
+                <UiSelect aria-label="目标群" value={selected} onChange={(e) => setSelected(e.target.value)}>
                   <option value="">请选择一个群</option>
                   {groups
                     .filter((g) => g.name.toLowerCase().includes(query.toLowerCase()))
                     .map((g) => (
                       <option key={g.chat_id} value={g.chat_id}>{g.name}</option>
                     ))}
-                </select>
+                </UiSelect>
               </label>
               <p className="channel-hint">当前页共 {groups.length} 个群。找不到目标群时，先把所选机器人加入群，再刷新列表。</p>
             </>

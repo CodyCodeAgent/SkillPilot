@@ -25,8 +25,8 @@ import ReactMarkdown from "react-markdown";
 import { destinationLabel } from "./FeishuChannel";
 import { CardRefinement } from "./CardRefinement";
 import { CardTemplateStudio } from "./CardTemplateStudio";
-import { TaskReturnLink } from "./taskDrafts";
-import { Modal } from "./ui";
+import { applyCardToTaskDraft, checkTaskCard, currentCardTaskDraft, TaskReturnLink } from "./taskDrafts";
+import { UiSelect, UiCheckbox, Modal } from "./ui";
 
 type Obj = Record<string, any>;
 type Request = (
@@ -456,14 +456,14 @@ export function CardDesigner({
   function set(key: string, value: any) {
     if (spec) changeSpec({ ...spec, [key]: value });
   }
-  async function loadDesign(id: string) {
+  async function loadDesign(id: string, revision?: number) {
     setTestFeedback(null);
     setRefineUndo([]);
     cancelJSON();
     setBusy("load");
     setError("");
     try {
-      const value = await request("/cards/designs/" + id);
+      const value = await request("/cards/designs/" + id + (revision ? `?revision=${revision}` : ""));
       setDesign(value);
       setName(value.name);
       setSpec(value.spec);
@@ -503,6 +503,12 @@ export function CardDesigner({
       );
       if (token !== loading.current) return;
       setSources(data.items);
+      const task = currentCardTaskDraft();
+      const pinned = task?.definition.skill_name === value && task.definition.actions.find((item: Obj) => item.target_id && item.card_mode === "design")?.card_design_ref;
+      if (pinned?.id) {
+        await loadDesign(pinned.id, pinned.revision);
+        return;
+      }
       const saved =
         available.find((d) => d.skill_name === value && d.is_default) ||
         available.find((d) => d.skill_name === value);
@@ -623,7 +629,7 @@ export function CardDesigner({
       setBusy("");
     }
   }
-  async function save(copy = false) {
+  async function save(copy = false, apply = false) {
     if (!name.trim()) {
       setError("请填写样式名称");
       return;
@@ -631,14 +637,21 @@ export function CardDesigner({
     setBusy("save");
     setError("");
     try {
-      const id = copy ? null : design?.id;
-      const makeDefault = copy ? false : asDefault;
+      if (apply) {
+        checkTaskCard(skillName, "design");
+        if (design && !dirty) {
+          applyCardToTaskDraft("design", design);
+          return;
+        }
+      }
+      const id = copy || apply ? null : design?.id;
+      const makeDefault = !copy && !apply && asDefault;
       const value = await request(
         "/cards/designs" + (id ? "/" + id : ""),
         id ? "PUT" : "POST",
         {
           skill_name: skillName,
-          name: copy ? name.slice(0, 96) + " 副本" : name,
+          name: copy ? name.slice(0, 96) + " 副本" : apply && design ? name.slice(0, 90) + " · 任务副本" : name,
           spec,
           ...sourcePayload(),
           expected_revision: id ? design?.revision : null,
@@ -651,6 +664,10 @@ export function CardDesigner({
       setDirty(false);
       setNoticeKind("success");
       setComparisonSpec(spec);
+      if (apply) {
+        applyCardToTaskDraft("design", value);
+        return;
+      }
       setNotice(
         copy
           ? `已另存为 ${value.name}，未更改 Skill 默认样式。`
@@ -762,6 +779,7 @@ export function CardDesigner({
       />
     );
   }
+  const taskDraft = currentCardTaskDraft();
   return (
     <div className="card-designer">
       <TaskReturnLink dirty={dirty} />
@@ -801,7 +819,7 @@ export function CardDesigner({
             另存为
           </button>
           <button
-            className="primary"
+            className={taskDraft ? undefined : "primary"}
             disabled={!spec || !!busy || !!jsonError || jsonPending}
             onClick={() => save()}
           >
@@ -812,6 +830,11 @@ export function CardDesigner({
             )}
             保存样式
           </button>
+          {taskDraft && <button className="primary" type="button"
+            disabled={!spec || !!busy || !!jsonError || jsonPending || skillName !== taskDraft.definition.skill_name}
+            onClick={() => save(false, true)}>
+            保存并用于当前任务
+          </button>}
         </div>
       </header>
       {(error || jsonError) && (
@@ -831,7 +854,7 @@ export function CardDesigner({
       )}
       {!spec ? (
         <div className="studio-initial-empty">
-          <Field label="选择 Skill"><select value={skillName} onChange={(e) => chooseSkill(e.target.value)}>{skills.map((item) => <option key={item.name} value={item.name}>{item.manifest.display_name}</option>)}</select></Field>
+          <Field label="选择 Skill"><UiSelect value={skillName} onChange={(e) => chooseSkill(e.target.value)}>{skills.map((item) => <option key={item.name} value={item.name}>{item.manifest.display_name}</option>)}</UiSelect></Field>
           <div className="inline-empty"><Loader2 size={20} className="spin" />{error ? "卡片准备未完成，请更换 Skill 或重新加载。" : "正在准备卡片设计…"}</div>
           {error && <button onClick={() => chooseSkill(skillName)}>重新加载</button>}
         </div>
@@ -854,7 +877,7 @@ export function CardDesigner({
               <div className="studio-context-label">设计上下文</div>
               <div className="card-source-controls">
                 <Field label="选择 Skill">
-                  <select
+                  <UiSelect
                     disabled={busy === "refine"}
                     value={skillName}
                     onChange={(e) => chooseSkill(e.target.value)}
@@ -864,10 +887,10 @@ export function CardDesigner({
                         {s.manifest.display_name}
                       </option>
                     ))}
-                  </select>
+                  </UiSelect>
                 </Field>
                 <Field label="预览数据">
-                  <select
+                  <UiSelect
                     disabled={busy === "refine"}
                     value={source}
                     onChange={(e) => {
@@ -886,10 +909,10 @@ export function CardDesigner({
                       </option>
                     ))}
                     <option value="sample">粘贴样例结果 JSON</option>
-                  </select>
+                  </UiSelect>
                 </Field>
                 <Field label="已保存样式">
-                  <select
+                  <UiSelect
                     disabled={busy === "refine"}
                     value={design?.id || ""}
                     onChange={(e) =>
@@ -905,7 +928,7 @@ export function CardDesigner({
                         {d.is_default ? " · Skill 默认" : ""}
                       </option>
                     ))}
-                  </select>
+                  </UiSelect>
                 </Field>
               </div>
               {source === "sample" && (
@@ -962,7 +985,7 @@ export function CardDesigner({
                       />
                     </Field>
                     <Field label="标题主题">
-                      <select
+                      <UiSelect
                         value={spec.theme}
                         onChange={(e) => set("theme", e.target.value)}
                       >
@@ -971,7 +994,7 @@ export function CardDesigner({
                             {String(label)}
                           </option>
                         ))}
-                      </select>
+                      </UiSelect>
                     </Field>
                     <Field
                       label="固定标题（可选）"
@@ -984,7 +1007,7 @@ export function CardDesigner({
                       />
                     </Field>
                     <Field label="每行指标数量">
-                      <select
+                      <UiSelect
                         value={spec.columns}
                         onChange={(e) => set("columns", Number(e.target.value))}
                       >
@@ -993,16 +1016,16 @@ export function CardDesigner({
                             {n} 列
                           </option>
                         ))}
-                      </select>
+                      </UiSelect>
                     </Field>
                     <Field label="副标题字段">
-                      <select
+                      <UiSelect
                         value={spec.subtitle_path || ""}
                         onChange={(e) => set("subtitle_path", e.target.value)}
                       >
                         <option value="">不显示</option>
                         {options(["string", "number"])}
-                      </select>
+                      </UiSelect>
                     </Field>
                     <Field
                       label="报告站点地址"
@@ -1025,27 +1048,24 @@ export function CardDesigner({
                       </button>
                     </Field>
                     <label className="check-row">
-                      <input
-                        type="checkbox"
+                      <UiCheckbox
                         checked={asDefault}
                         onChange={(e) => {
                           setAsDefault(e.target.checked);
                           setDirty(true);
                         }}
                       />
-                      作为此 Skill 的默认样式
+                      {taskDraft ? "仅「保存样式」时设为 Skill 默认" : "作为此 Skill 的默认样式"}
                     </label>
                     <label className="check-row">
-                      <input
-                        type="checkbox"
+                      <UiCheckbox
                         checked={spec.show_warnings}
                         onChange={(e) => set("show_warnings", e.target.checked)}
                       />
                       显示数据与口径提示
                     </label>
                     <label className="check-row">
-                      <input
-                        type="checkbox"
+                      <UiCheckbox
                         checked={spec.show_report}
                         onChange={(e) => set("show_report", e.target.checked)}
                       />
@@ -1126,7 +1146,7 @@ export function CardDesigner({
                           />
                         </Field>
                         <Field label={`指标 ${index + 1} 数据字段`}>
-                          <select
+                          <UiSelect
                             value={metric.path}
                             onChange={(e) =>
                               update("metrics", index, "path", e.target.value)
@@ -1138,7 +1158,7 @@ export function CardDesigner({
                               </option>
                             )}
                             {options(["number", "string", "boolean", "null"])}
-                          </select>
+                          </UiSelect>
                         </Field>
                         <div className="card-small-grid">
                           <Field label={`指标 ${index + 1} 单位`}>
@@ -1150,7 +1170,7 @@ export function CardDesigner({
                             />
                           </Field>
                           <Field label={`指标 ${index + 1} 色彩`}>
-                            <select
+                            <UiSelect
                               value={metric.tone}
                               onChange={(e) =>
                                 update("metrics", index, "tone", e.target.value)
@@ -1161,7 +1181,7 @@ export function CardDesigner({
                                   {String(value)}
                                 </option>
                               ))}
-                            </select>
+                            </UiSelect>
                           </Field>
                         </div>
                         <Field label={`指标 ${index + 1} 统计口径`}>
@@ -1237,7 +1257,7 @@ export function CardDesigner({
                           </div>
                         </div>
                         <Field label={`区块 ${index + 1} 类型`}>
-                          <select
+                          <UiSelect
                             value={block.kind}
                             onChange={(e) =>
                               update("blocks", index, "kind", e.target.value)
@@ -1248,7 +1268,7 @@ export function CardDesigner({
                                 {String(value)}
                               </option>
                             ))}
-                          </select>
+                          </UiSelect>
                         </Field>
                         <Field label={`区块 ${index + 1} 标题`}>
                           <input
@@ -1259,7 +1279,7 @@ export function CardDesigner({
                           />
                         </Field>
                         <Field label={`区块 ${index + 1} 数据字段`}>
-                          <select
+                          <UiSelect
                             value={block.path}
                             onChange={(e) =>
                               update("blocks", index, "path", e.target.value)
@@ -1271,7 +1291,7 @@ export function CardDesigner({
                               </option>
                             )}
                             {options()}
-                          </select>
+                          </UiSelect>
                         </Field>
                         {["bar", "line", "funnel"].includes(block.kind) && (
                           <div className="card-small-grid">
@@ -1312,8 +1332,7 @@ export function CardDesigner({
                           />
                         </Field>
                         <label className="check-row">
-                          <input
-                            type="checkbox"
+                          <UiCheckbox
                             checked={block.collapsed}
                             onChange={(e) =>
                               update(
@@ -1438,7 +1457,7 @@ export function CardDesigner({
               <div className="studio-test-heading"><strong>测试通知</strong><button aria-label="关闭测试通知" onClick={() => setTestOpen(false)}><X size={15} /></button></div>
               <div className="card-test-send">
                 <Field label="测试发送到">
-                  <select
+                  <UiSelect
                     value={testTarget}
                     onChange={(e) => {
                       setTestTarget(e.target.value);
@@ -1456,7 +1475,7 @@ export function CardDesigner({
                           {destinationLabel(t)}
                         </option>
                       ))}
-                  </select>
+                  </UiSelect>
                 </Field>
                 <button
                   disabled={

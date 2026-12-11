@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from "react";
 import { ArrowLeft, ArrowRight, FileText, Loader2, RefreshCw, X } from "lucide-react";
 import ReactMarkdown from "react-markdown";
-import { Modal, Obj } from "./ui";
+import { UiSelect, Modal, Obj } from "./ui";
 import { displayDate, RunBadge, RunNotificationBadge, runLabels } from "./TaskWorkbench";
 
 export function RunHistory({ request, tasks, route, onNavigate, onOpenRun }: any) {
@@ -47,9 +47,9 @@ export function RunHistory({ request, tasks, route, onNavigate, onOpenRun }: any
   return <>
     <div className="run-history-heading"><div><strong>{task ? task.definition.name : "全部任务"}</strong><span className="muted">{origin === "legacy" ? "旧版历史快照 · 未在新平台重跑" : "当前平台运行记录"}</span></div>{taskId && <button className="text-button" onClick={() => onNavigate("runs")}><X size={13} />清除任务筛选</button>}</div>
     <div className="history-filters">
-      <label>任务<select aria-label="筛选运行任务" value={taskId} onChange={e => filter("task", e.target.value)}><option value="">全部任务</option>{tasks.map((t: Obj) => <option value={t.id} key={t.id}>{t.definition.name}</option>)}</select></label>
-      <label>结果<select aria-label="筛选运行状态" value={status} onChange={e => filter("status", e.target.value)}><option value="">全部状态</option>{Object.entries(runLabels).filter(([id]) => origin === "legacy" || id !== "unknown").map(([id, label]) => <option value={id} key={id}>{String(label)}</option>)}</select></label>
-      <label>执行方式<select aria-label="筛选执行方式" value={mode} onChange={e => filter("mode", e.target.value)}><option value="">全部方式</option><option value="preview">旧版预览</option><option value="execute">任务运行</option></select></label>
+      <label>任务<UiSelect aria-label="筛选运行任务" value={taskId} onChange={e => filter("task", e.target.value)}><option value="">全部任务</option>{tasks.map((t: Obj) => <option value={t.id} key={t.id}>{t.definition.name}</option>)}</UiSelect></label>
+      <label>结果<UiSelect aria-label="筛选运行状态" value={status} onChange={e => filter("status", e.target.value)}><option value="">全部状态</option>{Object.entries(runLabels).filter(([id]) => origin === "legacy" || id !== "unknown").map(([id, label]) => <option value={id} key={id}>{String(label)}</option>)}</UiSelect></label>
+      <label>执行方式<UiSelect aria-label="筛选执行方式" value={mode} onChange={e => filter("mode", e.target.value)}><option value="">全部方式</option><option value="preview">旧版预览</option><option value="execute">任务运行</option></UiSelect></label>
       <button disabled={busy} onClick={() => setRefresh(v => v + 1)}>{busy ? <Loader2 size={14} className="spin" /> : <RefreshCw size={14} />}刷新记录</button>
     </div>
     {task?.source?.kind === "cody_legacy" && <div className="tabs history-source"><button className={origin === "current" ? "selected" : ""} onClick={() => filter("source", "")}>当前平台</button><button className={origin === "legacy" ? "selected" : ""} onClick={() => filter("source", "legacy")}>旧版历史 <span>{task.source.history_count}</span></button></div>}

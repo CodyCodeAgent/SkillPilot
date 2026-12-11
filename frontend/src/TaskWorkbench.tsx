@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from "react";
 import { ArrowRight, Bell, Check, Clock3, Copy, FileText, Loader2, MoreHorizontal, Play, Search, X } from "lucide-react";
-import { Modal, Obj } from "./ui";
+import { UiSelect, Modal, Obj } from "./ui";
 import { destinationLabel } from "./FeishuChannel";
 
 export const runLabels: Obj = { queued: "排队中", running: "执行中", cancelling: "取消中", completed: "已结束", failed: "失败", cancelled: "已取消", interrupted: "已中断", unknown: "待核实" };
@@ -81,9 +81,9 @@ export function TaskList({ tasks, skills, connections, busy, connected, onEdit, 
         </div>
         <div className="workbench-search">
           <div className="search-control"><Search size={16} aria-hidden="true" /><input aria-label="搜索任务" placeholder="搜索任务名称、Skill 或通知目标" value={search} onChange={event => setSearch(event.target.value)} />{search && <button aria-label="清空搜索" onClick={() => setSearch("")}><X size={14} /></button>}</div>
-          <label className="task-filter-control"><span>Skill</span><select aria-label="任务 Skill 筛选" value={skillFilter} onChange={event => setSkillFilter(event.target.value)}><option value="all">全部</option>{skills.map((skill: Obj) => <option key={skill.name} value={skill.name}>{skill.manifest.display_name}</option>)}</select></label>
-          <label className="task-filter-control"><span>通知目标</span><select aria-label="任务目标群筛选" value={targetFilter} onChange={event => setTargetFilter(event.target.value)}><option value="all">全部</option><option value="none">仅保存报告</option>{connections.filter((connection: Obj) => ["feishu_app", "feishu_webhook", "http"].includes(connection.kind)).map((target: Obj) => <option key={target.id} value={target.id}>{destinationLabel(target)}</option>)}</select></label>
-          <label className="task-filter-control"><span>触发</span><select aria-label="触发方式筛选" value={trigger} onChange={event => setTrigger(event.target.value)}><option value="all">全部</option><option value="manual">手动</option><option value="cron">定时</option><option value="interval">间隔</option><option value="webhook">Webhook</option></select></label>
+          <label className="task-filter-control"><span>Skill</span><UiSelect aria-label="任务 Skill 筛选" value={skillFilter} onChange={event => setSkillFilter(event.target.value)}><option value="all">全部</option>{skills.map((skill: Obj) => <option key={skill.name} value={skill.name}>{skill.manifest.display_name}</option>)}</UiSelect></label>
+          <label className="task-filter-control"><span>通知目标</span><UiSelect aria-label="任务目标群筛选" value={targetFilter} onChange={event => setTargetFilter(event.target.value)}><option value="all">全部</option><option value="none">仅保存报告</option>{connections.filter((connection: Obj) => ["feishu_app", "feishu_webhook", "http"].includes(connection.kind)).map((target: Obj) => <option key={target.id} value={target.id}>{destinationLabel(target)}</option>)}</UiSelect></label>
+          <label className="task-filter-control"><span>触发</span><UiSelect aria-label="触发方式筛选" value={trigger} onChange={event => setTrigger(event.target.value)}><option value="all">全部</option><option value="manual">手动</option><option value="cron">定时</option><option value="interval">间隔</option><option value="webhook">Webhook</option></UiSelect></label>
           {filtered && <button className="task-clear-filters" onClick={clearFilters}>重置</button>}
         </div>
       </div>

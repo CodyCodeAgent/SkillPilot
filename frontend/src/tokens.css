@@ -1,0 +1,51 @@
+:root {
+  --font-ui: Inter, -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Noto Sans CJK SC", "Microsoft YaHei", sans-serif;
+  --font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, "DejaVu Sans Mono", "PingFang SC", "Noto Sans CJK SC", "Microsoft YaHei", monospace;
+  --text-sm: 12px;
+  --text-body: 13px;
+  --text-heading: 14px;
+  --text-page: 16px;
+  --control: 32px;
+  --control-small: 26px;
+  --panel-pad: 14px;
+  --radius-panel: 8px;
+  --radius-control: 6px;
+  --radius-tag: 4px;
+  --motion: 140ms;
+  --focus-ring: 0 0 0 2px rgba(37, 99, 235, 0.2);
+
+  --nav-bg: #131722;
+  --nav-width: 208px;
+  --nav-collapsed: 64px;
+  --nav-line: #22293a;
+  --nav-label: #8390a9;
+  --nav-text: #a6b0c7;
+  --nav-active: #1e2638;
+  --nav-accent: #3b82f6;
+  --bg: #eff2f7;
+  --paper: #ffffff;
+  --surface: #f6f8fc;
+  --border: #d8dee9;
+  --text: #182030;
+  --text-secondary: #364155;
+  --muted: #526178;
+  --accent: #2563eb;
+  --accent-hover: #1d4ed8;
+  --accent-soft: #eff6ff;
+  --accent-border: #bfdbfe;
+
+  --success-bg: #ecfdf5;
+  --success-text: #047857;
+  --success-border: #a7f3d0;
+  --attention-bg: #fffbeb;
+  --attention-text: #b45309;
+  --attention-border: #fde68a;
+  --danger-bg: #fef2f2;
+  --danger: #b91c1c;
+  --danger-border: #fecaca;
+  --neutral-bg: #f1f5f9;
+  --neutral-text: #475569;
+  --neutral-border: #cbd5e1;
+  --teal: var(--accent);
+  --teal-soft: var(--accent-soft);
+}

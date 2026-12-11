@@ -22,29 +22,29 @@ const navGroups: Array<{
   items: Array<[string, string]>;
 }> = [
   {
-    label: "工作台",
+    label: "引导与规范",
+    items: [["system", "系统说明"]],
+  },
+  {
+    label: "调度与运行",
     items: [
       ["tasks", "自动化任务"],
       ["runs", "运行记录"],
     ],
   },
   {
-    label: "资产",
+    label: "资产管理",
     items: [
       ["skills", "Skill 库"],
       ["cards", "卡片设计"],
     ],
   },
   {
-    label: "连接与环境",
+    label: "通道与环境",
     items: [
       ["targets", "通知渠道"],
       ["settings", "工作区与引擎"],
     ],
-  },
-  {
-    label: "帮助",
-    items: [["system", "系统说明"]],
   },
 ];
 

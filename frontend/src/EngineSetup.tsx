@@ -1,3 +1,4 @@
+import { UiSelect } from "./ui";
 import React, { useEffect, useState } from "react";
 import { Check, Loader2, Plus, RefreshCw, Terminal } from "lucide-react";
 
@@ -37,7 +38,7 @@ export function EngineFields({ config: c, onChange, request }: { config: Obj; on
   const [error, setError] = useState("");
   function set(key: string, value: any) { onChange({ ...c, [key]: value }); setChecked(null); setError(""); }
   return <div className="engine-fields">
-    <label>Agent 类型<select value={backend} onChange={(e) => { onChange({ backend: e.target.value }); setChecked(null); setError(""); }}>{Object.entries(engineNames).map(([key, name]) => <option key={key} value={key}>{String(name)}</option>)}</select></label>
+    <label>Agent 类型<UiSelect value={backend} onChange={(e) => { onChange({ backend: e.target.value }); setChecked(null); setError(""); }}>{Object.entries(engineNames).map(([key, name]) => <option key={key} value={key}>{String(name)}</option>)}</UiSelect></label>
     <label>程序路径<input value={c.binary ?? c.codex_binary ?? ""} placeholder={binaries[backend]} required={backend === "custom"} onChange={(e) => set("binary", e.target.value)} /><small>填写后台机器上的可执行文件路径；留空从 PATH 查找。不要填写命令参数。</small></label>
     {backend !== "custom" && <label>配置目录（可选）<input value={c.config_home ?? c.codex_home ?? ""} placeholder={backend === "gemini" ? "/home/me（目录内应有 .gemini）" : backend === "trae" ? "~/.trae" : "~/.codex"} onChange={(e) => set("config_home", e.target.value)} /><small>{backend === "gemini" ? "对应 GEMINI_CLI_HOME，CLI 在该目录内读取 .gemini；不填写 Token。" : `对应 ${backend === "trae" ? "TRAE_HOME" : "CODEX_HOME"}；留空复用服务账号的 CLI 登录与配置。`}</small></label>}
     {["codex", "trae"].includes(backend) && <label>Profile（可选）<input value={c.profile ?? c.codex_profile ?? ""} onChange={(e) => set("profile", e.target.value)} /><small>使用该 CLI 已配置的命名 Profile。</small></label>}

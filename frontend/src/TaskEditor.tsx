@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from "react";
 import { ArrowLeft, ArrowRight, Bell, BookOpen, ChevronDown, FileText, Loader2, Plus, Settings, X } from "lucide-react";
-import { Button, Field, Modal, Obj, short, toolNames } from "./ui";
+import { UiSelect, UiCheckbox, Button, Field, Modal, Obj, short, toolNames } from "./ui";
 import { FeishuDestinationPicker, destinationLabel } from "./FeishuChannel";
 import { engineNames } from "./EngineSetup";
 import { ConfigurationCheck, SkillVersionNotice } from "./TaskWorkbench";
@@ -43,7 +43,7 @@ export function TaskEditor({
   const [watch, setWatch] = useState<Obj>(() => watchFromAction(v.actions.find((a: Obj) => a.target_id)));
   const originalWatch = useRef(JSON.parse(JSON.stringify(watch)));
   const [watchError, setWatchError] = useState("");
-  const [scopeValid, setScopeValid] = useState(true);
+  const [scopeValid, setScopeValid] = useState(value._watchScopeValid !== false);
   const [targetRevision, setTargetRevision] = useState<number | undefined>(v.actions.find((a: Obj) => a.target_id)?.target_revision);
   const targetConnection = connections.find((c: Obj) => c.id === target);
   const targetScope = `${target}@${targetRevision || targetConnection?.revision}`;
@@ -83,7 +83,7 @@ export function TaskEditor({
   const [discard, setDiscard] = useState(false);
   const draftKey = JSON.stringify({ v, target, when, template, cardMode, cardId, cardRevision, templateId, templateRevision, watch, scopeValid, targetRevision });
   const initialDraft = useRef(draftKey);
-  const dirty = initialDraft.current !== draftKey;
+  const dirty = !!value._appliedCard || !!value._draftDirty || initialDraft.current !== draftKey;
   function finishClose() { clearTaskDraft(draftId.current); onClose(exitTo.current); }
   function attemptClose() { if (saving) return; dirty ? setDiscard(true) : finishClose(); }
   useEffect(() => { if (registerExit) registerExit.current = (destination: string) => { exitTo.current = destination; attemptClose(); }; return () => { if (registerExit) registerExit.current = null; }; });
@@ -114,8 +114,9 @@ export function TaskEditor({
   const activeWatch = watch.watch_rules.some((rule: Obj) => rule.enabled);
   function designCard() {
     try {
-      rememberTaskDraft(draftId.current, { ...value, definition: buildDefinition() }, 2);
+      rememberTaskDraft(draftId.current, { ...value, definition: buildDefinition(), _watchScopeValid: scopeValid, _draftDirty: dirty }, 2);
       const query = new URLSearchParams({ skill: v.skill_name, task_draft: draftId.current, from_task_id: value.id || "new" });
+      if (cardMode === "template") query.set("mode", "template");
       window.open("/#cards?" + query, "_blank");
     } catch { setWatchError("浏览器未能保留任务草稿，请允许当前站点使用会话存储后重试。"); }
   }
@@ -186,7 +187,7 @@ export function TaskEditor({
     <>
     <section className="task-editor-page" aria-label={value.id ? "编辑任务" : "新建任务"}>
       <header className="task-editor-header"><div className="task-editor-topbar">
-        <div className="task-editor-title"><button type="button" onClick={attemptClose}><ArrowLeft size={14} />返回任务列表</button><h1 title={v.name}>{v.name || "新建自动化任务"}</h1><small>{value.id ? `编辑修订 r${value.current_revision} · 保存后生效` : "新建任务 · 保存前不会执行"}</small></div>
+        <div className="task-editor-title"><button type="button" onClick={attemptClose}><ArrowLeft size={14} />任务列表</button><h1 title={v.name}>{v.name || "新建自动化任务"}</h1>{value.id && <small className="ui-mono" title="当前任务修订">r{value.current_revision}</small>}</div>
       <nav className="step-tabs" aria-label="任务编辑步骤">
         {["任务与 Skill", "触发计划", "结果与通知"].map((x, i) => (
           <button
@@ -202,7 +203,7 @@ export function TaskEditor({
           </button>
         ))}
       </nav>
-      <div className="task-editor-save"><label className="check-row"><input aria-label="保存后启用任务" type="checkbox" checked={v.enabled} onChange={e => set("enabled", e.target.checked)} />保存后启用任务</label><div><button type="button" disabled={saving} onClick={attemptClose}>取消</button><Button className="primary" loading={saving} disabled={!value.id && tab !== 2} form="task-form" type="submit" aria-label="保存任务">{value.id ? "保存修订" : "创建任务"}</Button></div></div>
+      <div className="task-editor-save"><label className="check-row"><UiCheckbox aria-label="保存后启用任务" checked={v.enabled} onChange={e => set("enabled", e.target.checked)} />保存后启用任务</label><div><button type="button" disabled={saving} onClick={attemptClose}>取消</button><Button className="primary" loading={saving} disabled={!value.id && tab !== 2} form="task-form" type="submit" aria-label="保存任务">{value.id ? "保存修订" : "创建任务"}</Button></div></div>
       </div></header>
       <div className="task-editor-content">
       {saveError && <div className="banner error" role="alert">{saveError}</div>}
@@ -221,7 +222,7 @@ export function TaskEditor({
             label="使用哪个 Skill"
             hint="Skill 定义取数方式、判断规则与处理方法；Agent 会按说明调用工具。"
           >
-            <select
+            <UiSelect
               value={v.skill_name}
               required
               onChange={(e) => {
@@ -241,7 +242,7 @@ export function TaskEditor({
                   {s.manifest.display_name}
                 </option>
               ))}
-            </select>
+            </UiSelect>
           </Field>
           {skill && (
             <div className="selected-skill">
@@ -275,8 +276,7 @@ export function TaskEditor({
               ([key, p]: any) => (
                 <Field key={key} label={p.label || key} hint={p.description}>
                   {p.type === "boolean" ? (
-                    <input
-                      type="checkbox"
+                    <UiCheckbox
                       checked={v.inputs[key] ?? p.default ?? false}
                       onChange={(e) =>
                         set("inputs", { ...v.inputs, [key]: e.target.checked })
@@ -321,7 +321,7 @@ export function TaskEditor({
             label="运行引擎"
             hint="Skill 定义做事方法；引擎与工作区可以分别选择。"
           >
-            <select
+            <UiSelect
               value={
                 v.engine_ref
                   ? "engine:" + v.engine_ref.id
@@ -354,7 +354,7 @@ export function TaskEditor({
                   </option>
                 ))}
               <option value="cody">模型 API · 使用 API Key</option>
-            </select>
+            </UiSelect>
           </Field>
           {v.executor !== "cody" && (
             <>
@@ -370,7 +370,7 @@ export function TaskEditor({
                 label="Agent 执行权限"
                 hint="后台不弹交互确认；超出所选权限的操作会失败，不会自动扩大权限。"
               >
-                <select
+                <UiSelect
                   value={v.codex_sandbox || "read-only"}
                   onChange={(e) => set("codex_sandbox", e.target.value)}
                 >
@@ -378,7 +378,7 @@ export function TaskEditor({
                   <option value="workspace-write">
                     工作目录可写 · 允许修改该目录中的文件
                   </option>
-                </select>
+                </UiSelect>
               </Field>
             </>
           )}
@@ -392,7 +392,7 @@ export function TaskEditor({
                     : "先在“工作区与引擎”添加模型，也可先保存停用的任务。"
                 }
               >
-                <select
+                <UiSelect
                   value={v.model_ref?.id || ""}
                   onChange={(e) => {
                     const c = models.find((c: Obj) => c.id === e.target.value);
@@ -408,7 +408,7 @@ export function TaskEditor({
                       {c.name}
                     </option>
                   ))}
-                </select>
+                </UiSelect>
               </Field>
             )}
             <Field
@@ -419,7 +419,7 @@ export function TaskEditor({
                   : "工具同时受 Skill 和环境限制；在环境中勾选工具，不会扩大 Skill 的工具范围。"
               }
             >
-              <select
+              <UiSelect
                 value={v.environment_ref?.id || ""}
                 onChange={(e) => {
                   const c = environments.find(
@@ -437,14 +437,14 @@ export function TaskEditor({
                     {c.name}
                   </option>
                 ))}
-              </select>
+              </UiSelect>
             </Field>
           </div>
           </div></section>
         </div>
         <div data-step="1" className="task-step-narrow task-form-surface" hidden={tab !== 1}>
           <Field label="何时唤醒 Agent">
-            <select
+            <UiSelect
               value={v.trigger.kind}
               onChange={(e) =>
                 set("trigger", { ...v.trigger, kind: e.target.value })
@@ -454,12 +454,12 @@ export function TaskEditor({
               <option value="cron">定时计划</option>
               <option value="interval">固定间隔</option>
               <option value="webhook">外部 Webhook 事件</option>
-            </select>
+            </UiSelect>
           </Field>
           {v.trigger.kind === "cron" && (
             <>
               <Field label="运行时间">
-                <select
+                <UiSelect
                   value={
                     ["0 9 * * *", "0 9 * * 1", "0 18 * * 1-5"].includes(
                       v.trigger.cron,
@@ -481,13 +481,14 @@ export function TaskEditor({
                   <option value="0 9 * * 1">每周一 09:00</option>
                   <option value="0 18 * * 1-5">工作日 18:00</option>
                   <option value="custom">自定义 Cron</option>
-                </select>
+                </UiSelect>
               </Field>
               <Field
                 label="Cron 表达式"
                 hint="五字段：分、时、日、月、周。例如 0 9 * * * 为每天 09:00。"
               >
                 <input
+                  className="ui-mono"
                   value={v.trigger.cron}
                   onChange={(e) =>
                     set("trigger", { ...v.trigger, cron: e.target.value })
@@ -549,7 +550,7 @@ export function TaskEditor({
           <section className="watch-channel-form task-form-surface">
           <h2>通知渠道与卡片样式</h2>
           <Field label="将结果通知到">
-            <select value={target} onChange={(e) => { setTarget(e.target.value); setTargetRevision(connections.find((c: Obj) => c.id === e.target.value)?.revision); }}>
+            <UiSelect value={target} onChange={(e) => { setTarget(e.target.value); setTargetRevision(connections.find((c: Obj) => c.id === e.target.value)?.revision); }}>
               <option value="">仅保存报告 · 不发送通知</option>
               {connections
                 .filter(
@@ -561,7 +562,7 @@ export function TaskEditor({
                     {destinationLabel(c)}
                   </option>
                 ))}
-            </select>
+            </UiSelect>
           </Field>
           {target &&
             ["feishu_app", "feishu_webhook"].includes(
@@ -569,7 +570,7 @@ export function TaskEditor({
             ) && (
               <div className="task-card-style">
                 <Field label="飞书卡片样式">
-                  <select
+                  <UiSelect
                     value={cardMode}
                     onChange={(e) => setCardMode(e.target.value)}
                   >
@@ -579,11 +580,11 @@ export function TaskEditor({
                     <option value="design">选择已保存的样式</option>
                     <option value="template">CardKit 官方模板 · 绑定变量</option>
                     <option value="text">简版文本 · 兼容原正文模板</option>
-                  </select>
+                  </UiSelect>
                 </Field>
                 {cardMode === "design" && (
                   <Field label="选择卡片样式">
-                    <select
+                    <UiSelect
                       value={cardId ? `${cardId}@${cardRevision}` : ""}
                       required
                       onChange={(e) => {
@@ -614,12 +615,12 @@ export function TaskEditor({
                             {d.name} · 修订 {d.revision}
                           </option>
                         ))}
-                    </select>
+                    </UiSelect>
                   </Field>
                 )}
                 {cardMode === "template" && (
                   <Field label="选择 CardKit 官方模板">
-                    <select
+                    <UiSelect
                       value={templateId ? `${templateId}@${templateRevision}` : ""}
                       required
                       onChange={(e) => {
@@ -650,10 +651,10 @@ export function TaskEditor({
                             {d.name} · 修订 {d.revision}
                           </option>
                         ))}
-                    </select>
+                    </UiSelect>
                   </Field>
                 )}
-                <p>卡片绑定本次实际结果，接纳运行时固定样式版本。</p>
+                <p>{value._appliedCard ? `已带回「${value._appliedCard}」，保存任务后生效。` : "每次运行使用本次结果填充固定版本的卡片。"}</p>
                 <button
                   type="button"
                   className="text-button"
@@ -669,7 +670,7 @@ export function TaskEditor({
           {chooseGroup && <Modal portal className="task-target-picker" wide title="选择发送机器人与目标群" onClose={() => setChooseGroup(false)} footer={<button type="button" onClick={() => setChooseGroup(false)}>返回任务配置</button>}><FeishuDestinationPicker request={request} showIdentity onCreated={(target: Obj) => { onTargetCreated(target); setTarget(target.id); setTargetRevision(target.revision); setChooseGroup(false); }} /></Modal>}
           {target && (
             <>
-              {activeWatch ? <div className="notification-timing-owned" role="note"><strong>通知时机由「关注与提醒」管理</strong><p>{watch.delivery_mode === "only_on_hit" ? "仅产生最终提醒时发卡片并 @；未命中或全部冷却时不发群。" : "每次运行发卡片，关注规则命中时在卡片顶部 @。"}</p><button type="button" className="text-button" onClick={() => setNotificationTab("watch")}>调整关注与提醒<ArrowRight size={14} /></button></div> : <Field label="什么时候通知"><select value={when} onChange={e => setWhen(e.target.value)}><option value="always">每次成功运行</option><option value="on_event">Skill 产生新业务事件时</option></select></Field>}
+              {activeWatch ? <div className="notification-timing-owned" role="note"><strong>通知时机由「关注与提醒」管理</strong><p>{watch.delivery_mode === "only_on_hit" ? "仅产生最终提醒时发卡片并 @；未命中或全部冷却时不发群。" : "每次运行发卡片，关注规则命中时在卡片顶部 @。"}</p><button type="button" className="text-button" onClick={() => setNotificationTab("watch")}>调整关注与提醒<ArrowRight size={14} /></button></div> : <Field label="什么时候通知"><UiSelect value={when} onChange={e => setWhen(e.target.value)}><option value="always">每次成功运行</option><option value="on_event">Skill 产生新业务事件时</option></UiSelect></Field>}
               {(cardMode === "text" ||
                 !["feishu_app", "feishu_webhook"].includes(
                   connections.find((c: Obj) => c.id === target)?.kind,

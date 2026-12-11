@@ -1,3 +1,4 @@
+import "./tokens.css";
 import React, { useEffect, useState, useRef, useId } from "react";
 import { createRoot } from "react-dom/client";
 import {
@@ -43,12 +44,13 @@ import "./studio.css";
 import { ConfigurationCheck, SkillVersionNotice, TaskList } from "./TaskWorkbench";
 import { RunHistory } from "./RunHistory";
 import { LegacyImport } from "./LegacyImport";
-import { Modal } from "./ui";
+import { UiSelect, UiCheckbox, Modal } from "./ui";
 import { TaskEditor } from "./TaskEditor";
 import { readTaskDraft } from "./taskDrafts";
 const WatchRunDetail = React.lazy(() => import("./WatchRunDetail").then(module => ({ default: module.WatchRunDetail })));
 import "./watch.css";
 import "./workbench.css";
+import "./console.css";
 
 type Obj = Record<string, any>;
 let csrf = "";
@@ -216,7 +218,7 @@ function App() {
   );
   const [page, setPage] = useState(pageFromHash);
   const [route, setRoute] = useState(window.location.hash);
-  const [sidebarCollapsed, setSidebarCollapsed] = useState(() => pageFromHash() === "cards");
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   useEffect(() => {
     document.documentElement.style.setProperty("--watch-sidebar-width", sidebarCollapsed ? "64px" : "224px");
     return () => { document.documentElement.style.removeProperty("--watch-sidebar-width"); };
@@ -232,7 +234,9 @@ function App() {
   const [settings, setSettings] = useState<Obj>({});
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
-  const [taskEditor, setTaskEditor] = useState<Obj | null>(() => readTaskDraft(new URLSearchParams(window.location.hash.split("?")[1] || "").get("task_draft")));
+  const [taskEditor, setTaskEditor] = useState<Obj | null>(() => pageFromHash() === "tasks"
+    ? readTaskDraft(new URLSearchParams(window.location.hash.split("?")[1] || "").get("task_draft"))
+    : null);
   const editorExit = useRef<((destination: string) => void) | null>(null);
   const [watchPreviewSeed, setWatchPreviewSeed] = useState("");
   const [skillEditor, setSkillEditor] = useState<Obj | null>(null);
@@ -271,7 +275,6 @@ function App() {
     if (taskEditor && !skipEditorGuard && editorExit.current) { editorExit.current(value); return; }
     const next = value.split("?")[0];
     setPage(next);
-    setSidebarCollapsed(next === "cards");
     setError("");
     window.location.hash = value;
     setRoute("#" + value);
@@ -286,7 +289,6 @@ function App() {
       setRoute(window.location.hash);
       const draft = readTaskDraft(new URLSearchParams(window.location.hash.split("?")[1] || "").get("task_draft"));
       if (next === "tasks" && draft) setTaskEditor(draft);
-      setSidebarCollapsed(next === "cards");
       const run = runFromHash();
       setSelectedRun(run);
     };
@@ -446,7 +448,7 @@ function App() {
     system: ["系统说明", "了解核心配置、运行原理和当前支持范围。"],
   };
   return (
-    <div className={`app-shell page-${page}`} style={{ "--watch-sidebar-width": sidebarCollapsed ? "64px" : "224px" } as React.CSSProperties}>
+    <div className={`app-shell page-${page}`} style={{ "--watch-sidebar-width": sidebarCollapsed ? "var(--nav-collapsed)" : "var(--nav-width)" } as React.CSSProperties}>
       <WorkspaceSidebar page={page} username={username} settings={settings}
         connectionState={connectionState} lastSyncedAt={lastSyncedAt}
         collapsed={sidebarCollapsed}
@@ -1148,7 +1150,7 @@ function ConnectionEditor({ value, settings, saving, onClose, onSave }: any) {
           />
         </Field>
         <Field label="连接类型">
-          <select
+          <UiSelect
             disabled={!!value.id}
             value={kind}
             onChange={(e) => {
@@ -1161,7 +1163,7 @@ function ConnectionEditor({ value, settings, saving, onClose, onSave }: any) {
                 {v}
               </option>
             ))}
-          </select>
+          </UiSelect>
         </Field>
         {kind === "model" && (
           <>
@@ -1295,8 +1297,7 @@ function ConnectionEditor({ value, settings, saving, onClose, onSave }: any) {
             <div className="tool-checks">
               {Object.entries(toolNames).map(([key, label]) => (
                 <label key={key}>
-                  <input
-                    type="checkbox"
+                  <UiCheckbox
                     checked={(
                       c.allowed_tools ||
                       settings.default_tools ||
@@ -1727,8 +1728,7 @@ function RetryDialog({ value, onClose, onSave }: any) {
             原请求可能已经被目标接收。请先查看目标群或接收方记录。
           </div>
           <label className="check-row">
-            <input
-              type="checkbox"
+            <UiCheckbox
               checked={confirmed}
               onChange={(e) => setConfirmed(e.target.checked)}
             />

@@ -80,7 +80,7 @@ try {
   await click('.watch-member-results input');
   denyMembers=true;await click('[aria-label="刷新群成员"]');await wait(()=>document.querySelector('.watch-member-popover')?.textContent.includes('群成员权限不足'));
   assert(await page.evaluate(()=>!!document.querySelector('.watch-person-chip')));
-  denyMembers=false;await click('[aria-label="刷新群成员"]');await wait(()=>!document.querySelector('.watch-member-popover .form-error'));
+  denyMembers=false;await click('[aria-label="刷新群成员"]');await wait(()=>!document.querySelector('.watch-member-popover .form-error')&&!document.querySelector('[aria-label="刷新群成员"]')?.disabled);
   await click('.watch-member-popover button','加载更多成员');await wait(()=>document.querySelector('.watch-member-results').textContent.includes('李明'));await click('[aria-label="收起群成员"]');
   await click('.watch-rule-list button','新建关注规则');await wait(()=>!!document.querySelector('.watch-rule-modal'));
   await fill('[aria-label="关注规则名称"]','异常记录关注');await fill('[aria-label="白话关注描述"]','需要关注的记录数量大于零时提醒我');

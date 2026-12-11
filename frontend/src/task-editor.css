@@ -35,7 +35,7 @@
 .task-environment-summary > div { display:flex; gap:8px; min-width:0; align-items:center; }
 .task-environment-summary strong { font-size:var(--text-sm); font-weight:400; color:var(--muted); overflow-wrap:anywhere; }
 .task-environment-summary svg { flex-shrink:0; color:var(--accent); }
-.task-environment-summary button { flex-shrink:0; font-size:var(--text-sm); padding:6px 9px; border-color:#dedbf5; color:var(--accent); }
+.task-environment-summary button { flex-shrink:0; font-size:var(--text-sm); padding:6px 9px; border-color:var(--accent-border); color:var(--accent); }
 .task-environment-fields { margin-top:18px; }
 .task-environment-fields .callout { font-size:var(--text-sm); line-height:1.7; }
 .task-editor-wizard { max-width:760px; margin:20px auto 0; display:flex; align-items:center; justify-content:space-between; gap:16px; }
@@ -77,9 +77,6 @@
   .notification-settings-grid { gap:16px; grid-template-columns:minmax(0,1fr) 245px; }
 }
 
-.task-editor-save input[type=checkbox] { appearance:none; -webkit-appearance:none; display:inline-grid; place-items:center; width:15px; height:15px; min-height:15px; padding:0; border:1px solid #9699ad; border-radius:3px; background:#fff; }
-.task-editor-save input[type=checkbox]:checked { background:var(--accent); border-color:var(--accent); }
-.task-editor-save input[type=checkbox]:checked::after { content:"✓"; color:white; font-size:var(--text-sm); line-height:1; }
 .configuration-path { margin-top:3px; color:var(--muted); font-size:var(--text-sm); }
 .configuration-path summary { cursor:pointer; }
 .configuration-path code { display:block; overflow-wrap:anywhere; white-space:normal; padding-top:5px; font-size:var(--text-sm); }

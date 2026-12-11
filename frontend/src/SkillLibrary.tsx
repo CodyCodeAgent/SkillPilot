@@ -11,7 +11,7 @@ import {
   Upload,
   X,
 } from "lucide-react";
-import { Button, Field, Modal, Obj, short, toolNames } from "./ui";
+import { UiCheckbox, Button, Field, Modal, Obj, short, toolNames } from "./ui";
 
 const IGNORED_DIRS = new Set([
   ".git",
@@ -274,8 +274,7 @@ export function SkillEditor({ value, saving, onSave, onClose }: any) {
           <div className="tool-checks">
             {Object.entries(toolNames).map(([key, label]) => (
               <label key={key}>
-                <input
-                  type="checkbox"
+                <UiCheckbox
                   checked={tools.includes(key)}
                   onChange={(e) =>
                     setTools(
@@ -691,8 +690,7 @@ export function LocalSkillImportModal({
           </div>
           <div className="local-scan-options">
             <label className="template-req-check">
-              <input
-                type="checkbox"
+              <UiCheckbox
                 checked={includeHidden}
                 onChange={(e) => {
                   const next = e.target.checked;
@@ -835,8 +833,7 @@ export function LocalSkillImportModal({
                       <div className="local-file-checks">
                         {detail.all_files.map((f: Obj) => (
                           <label key={f.path}>
-                            <input
-                              type="checkbox"
+                            <UiCheckbox
                               checked={!f.excluded}
                               onChange={() => toggleExclude(f.path)}
                             />

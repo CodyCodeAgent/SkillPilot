@@ -1,3 +1,4 @@
+import { UiSelect } from "./ui";
 import React, { useEffect, useRef, useState } from "react";
 import {
   ArrowUpRight,
@@ -233,7 +234,7 @@ export function CardRefinement({
     <div className="card-language-editor">
       <label className="card-control" htmlFor="card-design-provider">
         <span>设计引擎</span>
-        <select
+        <UiSelect
           id="card-design-provider"
           aria-label="设计引擎"
           value={provider}
@@ -259,7 +260,7 @@ export function CardRefinement({
               · {c.name}
             </option>
           ))}
-        </select>
+        </UiSelect>
       </label>
 
       <div className="card-language-thread">

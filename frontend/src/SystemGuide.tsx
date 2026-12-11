@@ -198,7 +198,7 @@ export function SystemGuide({
             >
               <defs>
                 <marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
-                  <path d="M 0 1 L 10 5 L 0 9 z" fill="#7c75cf" />
+                  <path d="M 0 1 L 10 5 L 0 9 z" fill="var(--accent)" />
                 </marker>
                 <marker id="arrow-teal" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
                   <path d="M 0 1 L 10 5 L 0 9 z" fill="#169378" />
@@ -206,60 +206,60 @@ export function SystemGuide({
               </defs>
 
               {/* Stage 1: Trigger & Context */}
-              <rect x="12" y="18" width="218" height="232" rx="12" fill="#fafafe" stroke="#e2e0f0" />
-              <text x="28" y="42" fontSize="12" fontWeight="700" fill="#5e5882">1. 触发与装填快照</text>
-              <rect x="28" y="58" width="186" height="44" rx="8" fill="#ffffff" stroke="#d8d4ee" />
-              <text x="121" y="77" textAnchor="middle" fontSize="12" fontWeight="600" fill="#2b2e40">手动 / Cron / Webhook</text>
-              <text x="121" y="94" textAnchor="middle" fontSize="11" fill="#6b7085">到点接纳并防止同任务并发</text>
+              <rect x="12" y="18" width="218" height="232" rx="12" fill="var(--surface)" stroke="var(--accent-border)" />
+              <text x="28" y="42" fontSize="12" fontWeight="700" fill="var(--muted)">1. 触发与装填快照</text>
+              <rect x="28" y="58" width="186" height="44" rx="8" fill="#ffffff" stroke="var(--accent-border)" />
+              <text x="121" y="77" textAnchor="middle" fontSize="12" fontWeight="600" fill="var(--text-secondary)">手动 / Cron / Webhook</text>
+              <text x="121" y="94" textAnchor="middle" fontSize="11" fill="var(--muted)">到点接纳并防止同任务并发</text>
 
-              <rect x="28" y="116" width="186" height="58" rx="8" fill="#ffffff" stroke="#d8d4ee" />
-              <text x="121" y="136" textAnchor="middle" fontSize="12" fontWeight="600" fill="#2b2e40">固定本次执行修订</text>
-              <text x="121" y="153" textAnchor="middle" fontSize="10.5" fill="#6b7085">Skill 版本 + 引擎 + 工作区</text>
-              <text x="121" y="167" textAnchor="middle" fontSize="10.5" fill="#6b7085">+ 卡片 / CardKit 模板修订</text>
+              <rect x="28" y="116" width="186" height="58" rx="8" fill="#ffffff" stroke="var(--accent-border)" />
+              <text x="121" y="136" textAnchor="middle" fontSize="12" fontWeight="600" fill="var(--text-secondary)">固定本次执行修订</text>
+              <text x="121" y="153" textAnchor="middle" fontSize="10.5" fill="var(--muted)">Skill 版本 + 引擎 + 工作区</text>
+              <text x="121" y="167" textAnchor="middle" fontSize="10.5" fill="var(--muted)">+ 卡片 / CardKit 模板修订</text>
 
-              <rect x="28" y="188" width="186" height="46" rx="8" fill="#eeedf9" stroke="#cfc9ee" />
-              <text x="121" y="208" textAnchor="middle" fontSize="11.5" fontWeight="600" fill="#4f48b0">持久化 Run &amp; 进程边界</text>
-              <text x="121" y="224" textAnchor="middle" fontSize="10.5" fill="#655fa6">独立子进程 · 超时强杀与取消</text>
+              <rect x="28" y="188" width="186" height="46" rx="8" fill="var(--surface)" stroke="var(--accent-border)" />
+              <text x="121" y="208" textAnchor="middle" fontSize="11.5" fontWeight="600" fill="var(--accent)">持久化 Run &amp; 进程边界</text>
+              <text x="121" y="224" textAnchor="middle" fontSize="10.5" fill="var(--accent)">独立子进程 · 超时强杀与取消</text>
 
-              <line x1="230" y1="134" x2="268" y2="134" stroke="#7c75cf" strokeWidth="2" markerEnd="url(#arrow)" />
+              <line x1="230" y1="134" x2="268" y2="134" stroke="var(--accent)" strokeWidth="2" markerEnd="url(#arrow)" />
 
               {/* Stage 2: Agent Autonomous Execution */}
-              <rect x="272" y="18" width="320" height="232" rx="12" fill="#f3f1fc" stroke="#b9b2e8" strokeWidth="1.5" strokeDasharray="5 3" />
-              <text x="290" y="42" fontSize="12" fontWeight="700" fill="#514ab4">2. Agent 自主工作（核心循环）</text>
+              <rect x="272" y="18" width="320" height="232" rx="12" fill="var(--surface)" stroke="var(--accent-border)" strokeWidth="1.5" strokeDasharray="5 3" />
+              <text x="290" y="42" fontSize="12" fontWeight="700" fill="var(--accent)">2. Agent 自主工作（核心循环）</text>
 
-              <rect x="292" y="58" width="280" height="56" rx="9" fill="#625bca" />
+              <rect x="292" y="58" width="280" height="56" rx="9" fill="var(--accent)" />
               <text x="432" y="82" textAnchor="middle" fontSize="13" fontWeight="700" fill="#ffffff">Agent 运行引擎</text>
-              <text x="432" y="100" textAnchor="middle" fontSize="11" fill="#e6e4fa">Codex / Gemini / Trae / 自定义 JSON / Cody SDK</text>
+              <text x="432" y="100" textAnchor="middle" fontSize="11" fill="var(--surface)">Codex / Gemini / Trae / 自定义 JSON / Cody SDK</text>
 
-              <line x1="365" y1="114" x2="365" y2="146" stroke="#7c75cf" strokeWidth="1.8" markerEnd="url(#arrow)" />
-              <line x1="499" y1="146" x2="499" y2="114" stroke="#7c75cf" strokeWidth="1.8" markerEnd="url(#arrow)" />
-              <text x="432" y="135" textAnchor="middle" fontSize="10.5" fill="#5b54b8">读 SKILL.md · 调工具 · 收真实数据</text>
+              <line x1="365" y1="114" x2="365" y2="146" stroke="var(--accent)" strokeWidth="1.8" markerEnd="url(#arrow)" />
+              <line x1="499" y1="146" x2="499" y2="114" stroke="var(--accent)" strokeWidth="1.8" markerEnd="url(#arrow)" />
+              <text x="432" y="135" textAnchor="middle" fontSize="10.5" fill="var(--accent)">读 SKILL.md · 调工具 · 收真实数据</text>
 
-              <rect x="292" y="150" width="134" height="84" rx="8" fill="#ffffff" stroke="#d3cef0" />
-              <text x="359" y="172" textAnchor="middle" fontSize="12" fontWeight="600" fill="#2b2e40">Skill 指导书</text>
-              <text x="359" y="191" textAnchor="middle" fontSize="10.5" fill="#6b7085">SKILL.md 口径</text>
-              <text x="359" y="207" textAnchor="middle" fontSize="10.5" fill="#6b7085">scripts/ · references/</text>
-              <text x="359" y="223" textAnchor="middle" fontSize="10.5" fill="#625bca">支持本机目录导入</text>
+              <rect x="292" y="150" width="134" height="84" rx="8" fill="#ffffff" stroke="var(--accent-border)" />
+              <text x="359" y="172" textAnchor="middle" fontSize="12" fontWeight="600" fill="var(--text-secondary)">Skill 指导书</text>
+              <text x="359" y="191" textAnchor="middle" fontSize="10.5" fill="var(--muted)">SKILL.md 口径</text>
+              <text x="359" y="207" textAnchor="middle" fontSize="10.5" fill="var(--muted)">scripts/ · references/</text>
+              <text x="359" y="223" textAnchor="middle" fontSize="10.5" fill="var(--accent)">支持本机目录导入</text>
 
-              <rect x="438" y="150" width="134" height="84" rx="8" fill="#ffffff" stroke="#d3cef0" />
-              <text x="505" y="172" textAnchor="middle" fontSize="12" fontWeight="600" fill="#2b2e40">后台机器工具</text>
-              <text x="505" y="191" textAnchor="middle" fontSize="10.5" fill="#6b7085">CLI / 数据库脚本</text>
-              <text x="505" y="207" textAnchor="middle" fontSize="10.5" fill="#6b7085">工作区文件 / MCP</text>
-              <text x="505" y="223" textAnchor="middle" fontSize="10.5" fill="#6b7085">沿用后台已有授权</text>
+              <rect x="438" y="150" width="134" height="84" rx="8" fill="#ffffff" stroke="var(--accent-border)" />
+              <text x="505" y="172" textAnchor="middle" fontSize="12" fontWeight="600" fill="var(--text-secondary)">后台机器工具</text>
+              <text x="505" y="191" textAnchor="middle" fontSize="10.5" fill="var(--muted)">CLI / 数据库脚本</text>
+              <text x="505" y="207" textAnchor="middle" fontSize="10.5" fill="var(--muted)">工作区文件 / MCP</text>
+              <text x="505" y="223" textAnchor="middle" fontSize="10.5" fill="var(--muted)">沿用后台已有授权</text>
 
-              <line x1="592" y1="134" x2="630" y2="134" stroke="#7c75cf" strokeWidth="2" markerEnd="url(#arrow)" />
+              <line x1="592" y1="134" x2="630" y2="134" stroke="var(--accent)" strokeWidth="2" markerEnd="url(#arrow)" />
 
               {/* Stage 3: Card & Outbox */}
-              <rect x="634" y="18" width="274" height="232" rx="12" fill="#fafafe" stroke="#e2e0f0" />
-              <text x="650" y="42" fontSize="12" fontWeight="700" fill="#5e5882">3. 卡片编译与可靠投递</text>
+              <rect x="634" y="18" width="274" height="232" rx="12" fill="var(--surface)" stroke="var(--accent-border)" />
+              <text x="650" y="42" fontSize="12" fontWeight="700" fill="var(--muted)">3. 卡片编译与可靠投递</text>
 
-              <rect x="650" y="56" width="242" height="44" rx="8" fill="#ffffff" stroke="#d8d4ee" />
-              <text x="771" y="75" textAnchor="middle" fontSize="11.5" fontWeight="600" fill="#2b2e40">本地原生卡片 (CardSpec)</text>
-              <text x="771" y="91" textAnchor="middle" fontSize="10.5" fill="#6b7085">自动布局 + AI 自然语言微调 → JSON 2.0</text>
+              <rect x="650" y="56" width="242" height="44" rx="8" fill="#ffffff" stroke="var(--accent-border)" />
+              <text x="771" y="75" textAnchor="middle" fontSize="11.5" fontWeight="600" fill="var(--text-secondary)">本地原生卡片 (CardSpec)</text>
+              <text x="771" y="91" textAnchor="middle" fontSize="10.5" fill="var(--muted)">自动布局 + AI 自然语言微调 → JSON 2.0</text>
 
-              <rect x="650" y="108" width="242" height="44" rx="8" fill="#ffffff" stroke="#d8d4ee" />
-              <text x="771" y="127" textAnchor="middle" fontSize="11.5" fontWeight="600" fill="#2b2e40">CardKit 官方模板</text>
-              <text x="771" y="143" textAnchor="middle" fontSize="10.5" fill="#6b7085">固定 template_id + 版本 + 变量绑定</text>
+              <rect x="650" y="108" width="242" height="44" rx="8" fill="#ffffff" stroke="var(--accent-border)" />
+              <text x="771" y="127" textAnchor="middle" fontSize="11.5" fontWeight="600" fill="var(--text-secondary)">CardKit 官方模板</text>
+              <text x="771" y="143" textAnchor="middle" fontSize="10.5" fill="var(--muted)">固定 template_id + 版本 + 变量绑定</text>
 
               <rect x="650" y="164" width="242" height="34" rx="8" fill="#eaf7f4" stroke="#b5e0d4" />
               <text x="771" y="185" textAnchor="middle" fontSize="11.5" fontWeight="600" fill="#13755f">Outbox 持久化快照 · 幂等重试</text>
@@ -309,16 +309,16 @@ export function SystemGuide({
                 <span>引擎 + 工作区 + 工具</span>
               </div>
               <svg viewBox="0 0 380 112" className="guide-mini-svg" aria-hidden="true">
-                <rect x="8" y="16" width="136" height="80" rx="9" fill="#f7f7fb" stroke="#dedce9" />
-                <text x="76" y="42" textAnchor="middle" fontSize="11.5" fontWeight="600" fill="#464960">你的浏览器电脑</text>
-                <text x="76" y="61" textAnchor="middle" fontSize="10" fill="#70748a">只用来打开工作台</text>
-                <text x="76" y="77" textAnchor="middle" fontSize="10" fill="#70748a">不直接跑远程 CLI</text>
-                <line x1="146" y1="56" x2="184" y2="56" stroke="#b3aee0" strokeWidth="1.6" strokeDasharray="3 3" />
-                <text x="165" y="47" textAnchor="middle" fontSize="9.5" fill="#7a74a8">Web</text>
-                <rect x="186" y="10" width="186" height="92" rx="9" fill="#f2f0fc" stroke="#c3bceb" />
-                <text x="279" y="33" textAnchor="middle" fontSize="11.5" fontWeight="700" fill="#514ab4">后台运行机（真正干活）</text>
-                <text x="279" y="53" textAnchor="middle" fontSize="10.5" fill="#3a3d52">Codex / Gemini / Trae CLI 登录态</text>
-                <text x="279" y="70" textAnchor="middle" fontSize="10.5" fill="#3a3d52">工作目录 + 数据库脚本 + MCP</text>
+                <rect x="8" y="16" width="136" height="80" rx="9" fill="var(--surface)" stroke="var(--accent-border)" />
+                <text x="76" y="42" textAnchor="middle" fontSize="11.5" fontWeight="600" fill="var(--text-secondary)">你的浏览器电脑</text>
+                <text x="76" y="61" textAnchor="middle" fontSize="10" fill="var(--muted)">只用来打开工作台</text>
+                <text x="76" y="77" textAnchor="middle" fontSize="10" fill="var(--muted)">不直接跑远程 CLI</text>
+                <line x1="146" y1="56" x2="184" y2="56" stroke="var(--accent-border)" strokeWidth="1.6" strokeDasharray="3 3" />
+                <text x="165" y="47" textAnchor="middle" fontSize="9.5" fill="var(--accent)">Web</text>
+                <rect x="186" y="10" width="186" height="92" rx="9" fill="var(--surface)" stroke="var(--accent-border)" />
+                <text x="279" y="33" textAnchor="middle" fontSize="11.5" fontWeight="700" fill="var(--accent)">后台运行机（真正干活）</text>
+                <text x="279" y="53" textAnchor="middle" fontSize="10.5" fill="var(--text-secondary)">Codex / Gemini / Trae CLI 登录态</text>
+                <text x="279" y="70" textAnchor="middle" fontSize="10.5" fill="var(--text-secondary)">工作目录 + 数据库脚本 + MCP</text>
                 <text x="279" y="88" textAnchor="middle" fontSize="10" fill="#169378">✓ 权限和工具均以这台机器为准</text>
               </svg>
               <p>
@@ -332,16 +332,16 @@ export function SystemGuide({
                 <span>支持本机导入与版本快照</span>
               </div>
               <svg viewBox="0 0 380 112" className="guide-mini-svg" aria-hidden="true">
-                <rect x="8" y="14" width="154" height="84" rx="9" fill="#fafafe" stroke="#dcd9ee" />
-                <text x="22" y="36" fontSize="11" fontWeight="600" fill="#514ab4">~/.agents/skills/xxx</text>
-                <text x="26" y="55" fontSize="10.5" fill="#3a3d52">├─ SKILL.md（取数与规则）</text>
-                <text x="26" y="71" fontSize="10.5" fill="#6b7085">├─ scripts/（查询脚本）</text>
-                <text x="26" y="87" fontSize="10.5" fill="#6b7085">└─ references/（口径资料）</text>
-                <line x1="164" y1="56" x2="204" y2="56" stroke="#625bca" strokeWidth="2" />
-                <polygon points="202,51 212,56 202,61" fill="#625bca" />
-                <rect x="214" y="14" width="158" height="84" rx="9" fill="#eeedf9" stroke="#c3bceb" />
-                <text x="293" y="42" textAnchor="middle" fontSize="11.5" fontWeight="700" fill="#514ab4">平台不可变版本快照</text>
-                <text x="293" y="61" textAnchor="middle" fontSize="10.5" fill="#3a3d52">旧任务固定跑原版本</text>
+                <rect x="8" y="14" width="154" height="84" rx="9" fill="var(--surface)" stroke="var(--accent-border)" />
+                <text x="22" y="36" fontSize="11" fontWeight="600" fill="var(--accent)">~/.agents/skills/xxx</text>
+                <text x="26" y="55" fontSize="10.5" fill="var(--text-secondary)">├─ SKILL.md（取数与规则）</text>
+                <text x="26" y="71" fontSize="10.5" fill="var(--muted)">├─ scripts/（查询脚本）</text>
+                <text x="26" y="87" fontSize="10.5" fill="var(--muted)">└─ references/（口径资料）</text>
+                <line x1="164" y1="56" x2="204" y2="56" stroke="var(--accent)" strokeWidth="2" />
+                <polygon points="202,51 212,56 202,61" fill="var(--accent)" />
+                <rect x="214" y="14" width="158" height="84" rx="9" fill="var(--surface)" stroke="var(--accent-border)" />
+                <text x="293" y="42" textAnchor="middle" fontSize="11.5" fontWeight="700" fill="var(--accent)">平台不可变版本快照</text>
+                <text x="293" y="61" textAnchor="middle" fontSize="10.5" fill="var(--text-secondary)">旧任务固定跑原版本</text>
                 <text x="293" y="79" textAnchor="middle" fontSize="10.5" fill="#169378">本地改完可点「从本机同步」</text>
               </svg>
               <p>
@@ -355,15 +355,15 @@ export function SystemGuide({
                 <span>工作台 · 扫码用户 · Bot · 群</span>
               </div>
               <svg viewBox="0 0 380 112" className="guide-mini-svg" aria-hidden="true">
-                <rect x="8" y="14" width="84" height="84" rx="8" fill="#f7f7fb" stroke="#dedce9" />
-                <text x="50" y="46" textAnchor="middle" fontSize="11" fontWeight="600" fill="#3a3d52">工作台账号</text>
-                <text x="50" y="65" textAnchor="middle" fontSize="9.5" fill="#6b7085">仅登录本网站</text>
-                <text x="50" y="80" textAnchor="middle" fontSize="9.5" fill="#6b7085">不等于飞书</text>
+                <rect x="8" y="14" width="84" height="84" rx="8" fill="var(--surface)" stroke="var(--accent-border)" />
+                <text x="50" y="46" textAnchor="middle" fontSize="11" fontWeight="600" fill="var(--text-secondary)">工作台账号</text>
+                <text x="50" y="65" textAnchor="middle" fontSize="9.5" fill="var(--muted)">仅登录本网站</text>
+                <text x="50" y="80" textAnchor="middle" fontSize="9.5" fill="var(--muted)">不等于飞书</text>
 
-                <rect x="102" y="14" width="86" height="84" rx="8" fill="#fafafe" stroke="#d3cef0" />
-                <text x="145" y="44" textAnchor="middle" fontSize="11" fontWeight="600" fill="#514ab4">飞书个人扫码</text>
-                <text x="145" y="63" textAnchor="middle" fontSize="9.5" fill="#6b7085">存在后台 CLI</text>
-                <text x="145" y="79" textAnchor="middle" fontSize="9.5" fill="#6b7085">换号影响同档</text>
+                <rect x="102" y="14" width="86" height="84" rx="8" fill="var(--surface)" stroke="var(--accent-border)" />
+                <text x="145" y="44" textAnchor="middle" fontSize="11" fontWeight="600" fill="var(--accent)">飞书个人扫码</text>
+                <text x="145" y="63" textAnchor="middle" fontSize="9.5" fill="var(--muted)">存在后台 CLI</text>
+                <text x="145" y="79" textAnchor="middle" fontSize="9.5" fill="var(--muted)">换号影响同档</text>
 
                 <rect x="198" y="14" width="84" height="84" rx="8" fill="#eef9f6" stroke="#b5e0d4" />
                 <text x="240" y="44" textAnchor="middle" fontSize="11" fontWeight="600" fill="#13755f">应用 Bot</text>
@@ -385,17 +385,17 @@ export function SystemGuide({
                 <span>数据与展示严格分离</span>
               </div>
               <svg viewBox="0 0 380 112" className="guide-mini-svg" aria-hidden="true">
-                <rect x="8" y="14" width="174" height="84" rx="9" fill="#f3f1fc" stroke="#c3bceb" />
-                <text x="95" y="37" textAnchor="middle" fontSize="11.5" fontWeight="700" fill="#514ab4">本地原生卡片 (CardSpec)</text>
-                <text x="95" y="56" textAnchor="middle" fontSize="10" fill="#3a3d52">• 按字段自动生成初稿</text>
-                <text x="95" y="72" textAnchor="middle" fontSize="10" fill="#3a3d52">• 自然语言微调 · 实时预览</text>
-                <text x="95" y="88" textAnchor="middle" fontSize="10" fill="#6b7085">编译为飞书 JSON 2.0 发送</text>
+                <rect x="8" y="14" width="174" height="84" rx="9" fill="var(--surface)" stroke="var(--accent-border)" />
+                <text x="95" y="37" textAnchor="middle" fontSize="11.5" fontWeight="700" fill="var(--accent)">本地原生卡片 (CardSpec)</text>
+                <text x="95" y="56" textAnchor="middle" fontSize="10" fill="var(--text-secondary)">• 按字段自动生成初稿</text>
+                <text x="95" y="72" textAnchor="middle" fontSize="10" fill="var(--text-secondary)">• 自然语言微调 · 实时预览</text>
+                <text x="95" y="88" textAnchor="middle" fontSize="10" fill="var(--muted)">编译为飞书 JSON 2.0 发送</text>
 
                 <rect x="198" y="14" width="174" height="84" rx="9" fill="#eaf7f4" stroke="#b5e0d4" />
                 <text x="285" y="37" textAnchor="middle" fontSize="11.5" fontWeight="700" fill="#13755f">CardKit 官方模板</text>
-                <text x="285" y="56" textAnchor="middle" fontSize="10" fill="#3a3d52">• 飞书官方工具精细排版</text>
-                <text x="285" y="72" textAnchor="middle" fontSize="10" fill="#3a3d52">• 平台固定版本号 + 变量映射</text>
-                <text x="285" y="88" textAnchor="middle" fontSize="10" fill="#6b7085">保留完整业务报告防丢失</text>
+                <text x="285" y="56" textAnchor="middle" fontSize="10" fill="var(--text-secondary)">• 飞书官方工具精细排版</text>
+                <text x="285" y="72" textAnchor="middle" fontSize="10" fill="var(--text-secondary)">• 平台固定版本号 + 变量映射</text>
+                <text x="285" y="88" textAnchor="middle" fontSize="10" fill="var(--muted)">保留完整业务报告防丢失</text>
               </svg>
               <p>
                 无论哪种模式，AI 都不会伪造指标值；任务接纳时固定样式版本，投递重试永远复用当时的 Outbox 快照。

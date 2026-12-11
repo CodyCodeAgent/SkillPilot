@@ -19,6 +19,33 @@ export const toolNames: Obj = {
 
 export const short = (s: string) => s.slice(0, 8);
 
+export function UiSelect({ className, ...props }: React.SelectHTMLAttributes<HTMLSelectElement>) {
+  return <select {...props} className={["ui-select", className].filter(Boolean).join(" ")} />;
+}
+
+export function UiCheckbox(props: Omit<React.InputHTMLAttributes<HTMLInputElement>, "type">) {
+  return <input {...props} type="checkbox" />;
+}
+
+export function UiSwitch({ checked, label, className, onChange }: {
+  checked: boolean;
+  label: string;
+  className?: string;
+  onChange: (checked: boolean) => void;
+}) {
+  return <button type="button" role="switch" aria-checked={checked} aria-label={label}
+    className={`${className || "watch-rule-switch"}${checked ? " on" : ""}`}
+    onClick={() => onChange(!checked)}><span /></button>;
+}
+
+export function UiBadge({ children, tone = "neutral", className }: {
+  children: React.ReactNode;
+  tone?: "neutral" | "success" | "attention" | "danger" | "info";
+  className?: string;
+}) {
+  return <span className={`ui-badge ${tone}${className ? ` ${className}` : ""}`}>{children}</span>;
+}
+
 export function Button({ children, loading = false, ...props }: any) {
   return (
     <button {...props} disabled={props.disabled || loading}>
